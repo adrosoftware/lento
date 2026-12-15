@@ -25,10 +25,27 @@ unread at the end), Home / End and ⌥↑ / ⌥↓ jump. ← gives the keyboard 
 
 ## Listen
 
-The headphones button, ⇧⌘L or "Listen to Article" in ⌘P reads the article aloud with the voice
-macOS has for its language. Press again to pause or resume. It stops when you open another article.
-Everything happens on your Mac; nothing is sent anywhere. Voices are managed in System Settings ›
-Accessibility › Spoken Content.
+The headphones button, ⇧⌘L or "Listen to Article" in ⌘P reads the article aloud: the title, then
+the text paragraph by paragraph, with short pauses between them. Pictures, captions, code and links
+are skipped. A quiet bar in the margin marks the paragraph being read, and the article scrolls to
+keep it in view. Press again to pause or resume; it stops when you open another article.
+
+Lento picks the best voice installed for the article's language. Settings › Reading › Listen lets
+you choose a voice per language (grouped as Premium, Enhanced and Basic), preview it and set the
+speed. While an article is being read, the waveform button next to Listen changes the voice or the
+speed on the spot: Lento starts the current paragraph again with the new one, not the whole article.
+Changes in Settings take effect the same way.
+
+Apple keeps Siri's own voices for its apps. The most natural voices apps can use are the **Premium**
+and **Enhanced** ones. Apps can only list voices already on the Mac, so download them once:
+
+- **macOS 26:** System Settings › Accessibility › Read & Speak, click ⓘ next to System voice, then
+  Voice. Search "Premium" and click the cloud next to a voice (for English, Ava or Zoe).
+- **macOS 15:** System Settings › Accessibility › Spoken Content, open the System voice menu and
+  choose Manage Voices…, then tick a Premium voice.
+
+Lento's "Get Voices" button opens that page, and new voices show up as soon as you come back.
+Everything happens on your Mac; nothing is sent anywhere.
 
 ## Text and themes
 

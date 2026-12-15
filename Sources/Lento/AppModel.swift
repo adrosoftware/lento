@@ -33,6 +33,8 @@ struct Toast: Identifiable, Equatable {
     let id = UUID()
     var text: String
     var undo: Bool = false
+    /// Offers System Settings' voice downloads (Listen with only a basic voice).
+    var getVoices: Bool = false
 }
 
 @MainActor @Observable
@@ -276,6 +278,15 @@ final class AppModel {
         if old.launchAtLogin != prefs.launchAtLogin { setLaunchAtLogin(prefs.launchAtLogin) }
         if old.dockBadge != prefs.dockBadge { updateBadge() }
         if old.appearance != prefs.appearance { applyAppearance() }
+        if old.listenVoices != prefs.listenVoices || old.listenRate != prefs.listenRate {
+            // Wait for the speed slider to settle, then pick up the paragraph being read.
+            retuneTask?.cancel()
+            retuneTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, let self else { return }
+                Listener.shared.retune(voices: self.prefs.listenVoices, rate: self.prefs.listenRate)
+            }
+        }
         if old.aiConfig != prefs.aiConfig { refreshAIReady() }
         if old.feedTimeout != prefs.feedTimeout {
             fetcher = FeedFetcher(session: FeedFetcher.makeSession(timeout: TimeInterval(prefs.feedTimeout)))
@@ -379,13 +390,25 @@ final class AppModel {
     var listeningID: Int64?
     var listeningPaused = false
 
+    /// The paragraph being read aloud, which the reader marks.
+    var listeningBlock: ContentBlock?
+    @ObservationIgnored private var retuneTask: Task<Void, Never>?
+
     func toggleListen() {
         let l = Listener.shared
         if l.onChange == nil {
             l.onChange = { [weak self] id, paused in self?.listeningID = id; self?.listeningPaused = paused }
+            l.onBlock = { [weak self] b in self?.listeningBlock = b }
         }
         guard let a = current else { l.stop(); return }
-        if listeningID == a.id { listeningPaused ? l.resume() : l.pause() } else { l.speak(a) }
+        if listeningID == a.id { listeningPaused ? l.resume() : l.pause(); return }
+        let blocks = readyBlocks(for: a) ?? HTML.blocks(a.fullContent ?? a.content)
+        let v = l.speak(a, blocks: blocks, voices: prefs.listenVoices, rate: prefs.listenRate)
+        // Once: with only a basic voice for the language, point to the natural ones.
+        if let v, v.quality == .default, !prefs.listenVoiceTipShown, Launch.library == nil {
+            prefs.listenVoiceTipShown = true
+            show("\(v.name) is a basic voice. Premium voices sound far more natural.", getVoices: true)
+        }
     }
 
     // MARK: Same story
@@ -1303,10 +1326,10 @@ final class AppModel {
 
     // MARK: UI helpers
 
-    func show(_ text: String, undo: Bool = false) {
-        let t = Toast(text: text, undo: undo)
+    func show(_ text: String, undo: Bool = false, getVoices: Bool = false) {
+        let t = Toast(text: text, undo: undo, getVoices: getVoices)
         toast = t
-        Task { try? await Task.sleep(for: .seconds(undo ? 8 : 4)); if toast == t { toast = nil } }
+        Task { try? await Task.sleep(for: .seconds(undo || getVoices ? 8 : 4)); if toast == t { toast = nil } }
     }
 
     func toggleReadingMode() {

@@ -7,6 +7,9 @@ import ImageIO
 import ReaderCore
 import AI
 
+/// Scroll target for the paragraph Listen is reading.
+struct ListenAnchor: Hashable { let block: ContentBlock }
+
 /// Renders article HTML as calm text blocks.
 struct ArticleBody: View {
     @Environment(AppModel.self) var model
@@ -26,7 +29,17 @@ struct ArticleBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: t.s(size * 0.9)) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
-                block(b).padding(.top, extraSpace(before: b, index: i))
+                block(b)
+                    // Listen marks the paragraph it is reading with a quiet bar in the margin.
+                    .overlay(alignment: .leading) {
+                        if model.listeningBlock == b {
+                            Capsule().fill(t.p.accent.opacity(0.55)).frame(width: 3)
+                                .offset(x: -t.s(14)).transition(.opacity)
+                        }
+                    }
+                    .animation(.easeInOut(duration: 0.25), value: model.listeningBlock == b)
+                    .id(ListenAnchor(block: b))
+                    .padding(.top, extraSpace(before: b, index: i))
             }
         }
         .textSelection(.enabled)
@@ -374,7 +387,8 @@ struct ArticleView: View {
 
     var readerScroll: some View {
         let b = blocks
-        return ScrollView {
+        return ScrollViewReader { proxy in
+            ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ReaderScrollAnchor().frame(width: 0, height: 0)
                     ArticleHeader(article: article)
@@ -406,6 +420,12 @@ struct ArticleView: View {
                 .coordinateSpace(.named(StickyTitle.space))
             }
             .modifier(StickyTitle(article: article, titleBottom: titleBottom))
+            // Listen keeps the paragraph it reads in view, a third of the way down.
+            .onChange(of: model.listeningBlock) { _, now in
+                guard let now, model.listeningID == article.id else { return }
+                withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(ListenAnchor(block: now), anchor: UnitPoint(x: 0.5, y: 0.3)) }
+            }
+        }
     }
 
 }

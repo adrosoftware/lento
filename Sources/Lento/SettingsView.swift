@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import SwiftUI
+import AVFoundation
 import AI
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
@@ -223,6 +224,7 @@ struct ReadingSettings: View {
                 Toggle("", isOn: $model.prefs.sameStoryOnce).toggleStyle(.ps).labelsHidden()
             }
         }
+        ListenSettings()
         SettingsGroup(title: "Muted") {
             VStack(alignment: .leading, spacing: Tok.Space.s2) {
                 Text("Articles that match are hidden from every list, not deleted. Search still finds them. Mute words for one feed in its Feed Settings.")
@@ -436,5 +438,65 @@ struct NotificationSettings: View {
         let who = parts.isEmpty ? "Choose feeds in Feed Settings, or Smart Feeds in their editor."
                                 : "On for " + parts.joined(separator: " and ") + "."
         return "One notification per feed after a refresh, never one per article. Muted articles and repeated stories stay quiet. " + who
+    }
+}
+
+/// Settings › Reading › Listen: a voice per language, the pace, and where to get better voices.
+struct ListenSettings: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var t
+    @State private var languages = Voices.settingsLanguages()
+    @State private var refresh = 0
+
+    var body: some View {
+        @Bindable var model = model
+        SettingsGroup(title: "Listen") {
+            ForEach(languages, id: \.self) { lang in
+                let groups = Voices.grouped(lang)
+                let best = Voices.best(for: lang)
+                SettingsRow(label: languages.count > 1 ? "\(Voices.languageName(lang)) voice" : "Voice",
+                            hint: best.map { "Reads with \($0.name)" + (Voices.qualityLabel($0).map { " (\($0))." } ?? ", a basic voice.") }) {
+                    HStack(spacing: Tok.Space.s2) {
+                        Picker("", selection: Binding(get: { model.prefs.listenVoices[lang] ?? "" },
+                                                      set: { model.prefs.listenVoices[lang] = $0.isEmpty ? nil : $0 })) {
+                            Text("Best available" + (best.map { " (\($0.name))" } ?? "")).tag("")
+                            ForEach(groups, id: \.title) { g in
+                                Section(g.title) {
+                                    ForEach(g.voices, id: \.identifier) { v in
+                                        Text([v.name, Voices.regionName(v)].compactMap { $0 }.joined(separator: " · ")).tag(v.identifier)
+                                    }
+                                }
+                            }
+                        }
+                        .labelsHidden()
+                        PlainIconButton(symbol: "play.circle", help: "Preview") {
+                            if let v = Voices.voice(for: lang, chosen: model.prefs.listenVoices) {
+                                Listener.shared.preview(v, rate: model.prefs.listenRate)
+                            }
+                        }
+                    }
+                }
+                if !Voices.hasPremium(lang) {
+                    SettingsRow(label: "Premium voices: none installed",
+                                hint: "Lento can only list voices on this Mac. " + Voices.downloadSteps) {
+                        PillButton(title: "Get Voices", quiet: true) { Voices.openVoiceSettings() }
+                    }
+                }
+            }
+            SettingsRow(label: "Speed", hint: "Changes take effect right away, also while Lento is reading.") {
+                HStack(spacing: Tok.Space.s2) {
+                    Image(systemName: "tortoise").font(t.icon(Tok.Icon.small)).foregroundStyle(t.p.textFaint)
+                    Slider(value: $model.prefs.listenRate, in: 0.38...0.62).tint(t.p.accent)
+                    Image(systemName: "hare").font(t.icon(Tok.Icon.small)).foregroundStyle(t.p.textFaint)
+                }
+            }
+            Text("Apple keeps Siri's own voices for its apps; Premium voices are the closest.")
+                .font(t.font(12)).foregroundStyle(t.p.textFaint).padding(.vertical, Tok.Space.s2)
+        }
+        .id(refresh)
+        // Voices downloaded in System Settings show up as soon as Lento is back in front.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            languages = Voices.settingsLanguages(); refresh += 1
+        }
     }
 }

@@ -129,6 +129,7 @@ struct ReaderBar: View {
                 ToolIcon(symbol: listening && !model.listeningPaused ? "pause.fill" : "headphones",
                          help: listening ? (model.listeningPaused ? "Resume Listening (⇧⌘L)" : "Pause Listening (⇧⌘L)") : "Listen (⇧⌘L)",
                          on: listening) { model.toggleListen() }
+                if listening { ListenMenu() }
                 BarDivider()
                 if let u = a.originalURL {
                     ShareLink(item: u) { ToolGlyph(symbol: "square.and.arrow.up") }.buttonStyle(.plain).help("Share")
@@ -264,5 +265,50 @@ struct ToolGlyph: View {
             .contentShape(Rectangle())
             .onHover { hover = $0 }
             .animation(Tok.Motion.out(Tok.Motion.quick), value: hover)
+    }
+}
+
+/// While Listen reads: change the voice or the speed on the spot.
+struct ListenMenu: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var t
+
+    var body: some View {
+        @Bindable var model = model
+        let lang = Listener.shared.language ?? Voices.base(Locale.preferredLanguages.first ?? "en")
+        Menu {
+            Picker("Voice", selection: Binding(get: { model.prefs.listenVoices[lang] ?? "" },
+                                               set: { model.prefs.listenVoices[lang] = $0.isEmpty ? nil : $0 })) {
+                Text("Best Available").tag("")
+                ForEach(Voices.grouped(lang), id: \.title) { g in
+                    Section(g.title) {
+                        ForEach(g.voices, id: \.identifier) { v in
+                            Text([v.name, Voices.regionName(v)].compactMap { $0 }.joined(separator: " · ")).tag(v.identifier)
+                        }
+                    }
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Picker("Speed", selection: Binding(get: { Self.nearest(model.prefs.listenRate) },
+                                               set: { model.prefs.listenRate = $0 })) {
+                ForEach(Self.speeds, id: \.rate) { Text($0.label).tag($0.rate) }
+            }
+            Divider()
+            if !Voices.hasPremium(lang) { Button("Get Premium Voices…") { Voices.openVoiceSettings() } }
+            Button("Listen Settings…") { model.settingsOpen = true }
+        } label: {
+            ToolGlyph(symbol: "waveform")
+                .frame(width: t.s(Tok.Size.smallButton), height: t.s(Tok.Size.smallButton))
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help("Voice and speed")
+    }
+
+    static let speeds: [(label: String, rate: Double)] = [
+        ("Slower", 0.42), ("Relaxed", 0.46), ("Normal", 0.5), ("Brisk", 0.54), ("Faster", 0.58),
+    ]
+    static func nearest(_ r: Double) -> Double {
+        speeds.min { abs($0.rate - r) < abs($1.rate - r) }?.rate ?? 0.5
     }
 }

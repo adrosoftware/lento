@@ -41,6 +41,12 @@ struct Prefs: Codable, Equatable {
     var notifications = false
     /// List muted articles anyway.
     var showMuted = false
+    /// Listen: a chosen voice per language ("en" → voice identifier); missing means the best installed.
+    var listenVoices: [String: String] = [:]
+    /// Listen: AVSpeechUtterance rate, 0.5 being the system's normal pace.
+    var listenRate: Double = 0.5
+    /// The "get a Premium voice" tip has been shown once.
+    var listenVoiceTipShown = false
     var launchAtLogin = false
     var dockBadge = false
     var sortOldestFirst = false
@@ -95,6 +101,9 @@ struct Prefs: Codable, Equatable {
         sameStoryOnce = (try? c.decode(Bool.self, forKey: .sameStoryOnce)) ?? d.sameStoryOnce
         notifications = (try? c.decode(Bool.self, forKey: .notifications)) ?? d.notifications
         showMuted = (try? c.decode(Bool.self, forKey: .showMuted)) ?? d.showMuted
+        listenVoices = (try? c.decode([String: String].self, forKey: .listenVoices)) ?? d.listenVoices
+        listenRate = (try? c.decode(Double.self, forKey: .listenRate)) ?? d.listenRate
+        listenVoiceTipShown = (try? c.decode(Bool.self, forKey: .listenVoiceTipShown)) ?? d.listenVoiceTipShown
         launchAtLogin = (try? c.decode(Bool.self, forKey: .launchAtLogin)) ?? d.launchAtLogin
         dockBadge = (try? c.decode(Bool.self, forKey: .dockBadge)) ?? d.dockBadge
         sortOldestFirst = (try? c.decode(Bool.self, forKey: .sortOldestFirst)) ?? d.sortOldestFirst

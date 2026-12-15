@@ -118,6 +118,10 @@ struct RootView: View {
                         Button("Undo") { model.undoRemove() }.buttonStyle(.plain)
                             .font(t.font(Tok.Typo.control, .semibold)).foregroundStyle(t.p.accent)
                     }
+                    if toast.getVoices {
+                        Button("Get Voices") { Voices.openVoiceSettings(); model.toast = nil }.buttonStyle(.plain)
+                            .font(t.font(Tok.Typo.control, .semibold)).foregroundStyle(t.p.accent)
+                    }
                 }
                 .padding(.horizontal, t.s(14)).padding(.vertical, t.s(9))
                 .background(t.p.bgElev, in: RoundedRectangle(cornerRadius: Tok.Radius.surface))
