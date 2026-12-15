@@ -71,10 +71,9 @@ doesn't include Sparkle at all: `scripts/appstore.sh` builds with `LENTO_APPSTOR
 `Package.swift` reads, and the code checks `canImport(Sparkle)`. Debug builds include the framework
 but have no feed address, so the updater stays off.
 
-- **Feed**: `SUFeedURL` is `https://adro.rocks/lento/appcast.xml`. That address redirects to
-  `https://github.com/adrorocker/lento/releases/latest/download/appcast.xml`, the appcast attached to
-  the newest release, so the feed can move later without a new app. Sparkle follows HTTPS redirects.
-  Each appcast's enclosure points at that release's DMG on GitHub.
+- **Feed**: `SUFeedURL` is `https://github.com/adrorocker/lento/releases/latest/download/appcast.xml`,
+  the appcast attached to the newest release, so the address never changes. Each appcast's
+  enclosure points at that release's DMG on GitHub.
 - **Signing**: updates are signed with an EdDSA key. The public half is `SPARKLE_PUBLIC_KEY` in
   `Config/app.env` (and `SUPublicEDKey` in the app); the private half lives only in the login
   Keychain, under the account `SPARKLE_ACCOUNT`, made with Sparkle's `generate_keys`. Back it up:

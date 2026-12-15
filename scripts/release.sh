@@ -96,7 +96,7 @@ spctl -a -vv -t open --context context:primary-signature "$DMG"
 
 # --- update feed ------------------------------------------------------------------------
 # Sign the stapled DMG with the Sparkle key in the login Keychain and write the appcast that
-# make publish attaches to the GitHub release. adro.rocks/lento/appcast.xml points at it.
+# make publish attaches to the GitHub release, where SUFeedURL (…/releases/latest/download/appcast.xml) finds it.
 SPARKLE_BIN=".build/artifacts/sparkle/Sparkle/bin"
 TAG="v$VERSION"
 DOWNLOAD="https://github.com/$GITHUB_REPO/releases/download/$TAG/$(basename "$DMG")"

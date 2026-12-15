@@ -7,7 +7,7 @@
 - **Your library stays on your Mac**, in one SQLite file inside Lento's sandboxed container.
 - **AI is opt-in**, with your own provider and key; keys live in the Keychain. See [AI](ai.md) for
   exactly what each feature sends.
-- **Updates**: the DMG version asks `adro.rocks` once a day whether there's a new version (which
+- **Updates**: the DMG version asks GitHub once a day whether there's a new version (which
   sends your IP address, macOS version and Lento's version, like any web request). Turn it off in
   Settings › General › Updates.
 - **Listen** uses the voices built into macOS; nothing leaves your Mac.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish what make release built: tag v<VERSION> on HEAD, push the tag, and create the GitHub
 # release with the notarized DMG, its checksum and appcast.xml (the update feed Sparkle reads,
-# through https://adro.rocks/lento/appcast.xml → …/releases/latest/download/appcast.xml).
+# at https://github.com/<repo>/releases/latest/download/appcast.xml).
 #
 #   make publish
 #
