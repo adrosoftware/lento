@@ -24,6 +24,13 @@ struct LentoApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// A voice may have been downloaded while Lento was in the background.
+    func applicationDidBecomeActive(_ notification: Notification) { Voices.refresh() }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Voices.refresh()
+        Task { @MainActor in try? await Task.sleep(for: .seconds(3)); Listener.shared.prepare() }
+    }
 }
 
 struct LentoCommands: Commands {

@@ -454,12 +454,18 @@ struct ListenSettings: View {
             ForEach(languages, id: \.self) { lang in
                 let groups = Voices.grouped(lang)
                 let best = Voices.best(for: lang)
+                let system = Voices.usesSystem(lang, chosen: model.prefs.listenVoices)
+                let bestName = Voices.usesSystem(lang, chosen: [:]) ? "System voice" : best?.name
                 SettingsRow(label: languages.count > 1 ? "\(Voices.languageName(lang)) voice" : "Voice",
-                            hint: best.map { "Reads with \($0.name)" + (Voices.qualityLabel($0).map { " (\($0))." } ?? ", a basic voice.") }) {
+                            hint: system ? "Reads with your Mac's system voice, set in System Settings › Accessibility › Read & Speak. It can be a Siri voice."
+                                : Voices.voice(for: lang, chosen: model.prefs.listenVoices).map { "Reads with \($0.name)" + (Voices.qualityLabel($0).map { " (\($0))." } ?? ", a basic voice.") }) {
                     HStack(spacing: Tok.Space.s2) {
                         Picker("", selection: Binding(get: { model.prefs.listenVoices[lang] ?? "" },
                                                       set: { model.prefs.listenVoices[lang] = $0.isEmpty ? nil : $0 })) {
-                            Text("Best available" + (best.map { " (\($0.name))" } ?? "")).tag("")
+                            Text("Best available" + (bestName.map { " (\($0))" } ?? "")).tag("")
+                            if lang == Voices.systemLanguage {
+                                Text("System voice (Siri or your Mac's choice)").tag(Voices.systemID)
+                            }
                             ForEach(groups, id: \.title) { g in
                                 Section(g.title) {
                                     ForEach(g.voices, id: \.identifier) { v in
@@ -470,15 +476,15 @@ struct ListenSettings: View {
                         }
                         .labelsHidden()
                         PlainIconButton(symbol: "play.circle", help: "Preview") {
-                            if let v = Voices.voice(for: lang, chosen: model.prefs.listenVoices) {
-                                Listener.shared.preview(v, rate: model.prefs.listenRate)
-                            }
+                            let chosen = model.prefs.listenVoices
+                            Listener.shared.preview(Voices.usesSystem(lang, chosen: chosen) ? nil : Voices.voice(for: lang, chosen: chosen),
+                                                    rate: model.prefs.listenRate, language: lang)
                         }
                     }
                 }
                 if !Voices.hasPremium(lang) {
                     SettingsRow(label: "Premium voices: none installed",
-                                hint: "Lento can only list voices on this Mac. " + Voices.downloadSteps) {
+                                hint: "Lento can only list voices already on this Mac. " + Voices.downloadSteps) {
                         PillButton(title: "Get Voices", quiet: true) { Voices.openVoiceSettings() }
                     }
                 }
@@ -490,7 +496,7 @@ struct ListenSettings: View {
                     Image(systemName: "hare").font(t.icon(Tok.Icon.small)).foregroundStyle(t.p.textFaint)
                 }
             }
-            Text("Apple keeps Siri's own voices for its apps; Premium voices are the closest.")
+            Text("To read with a Siri voice, pick it as the System voice in Read & Speak. Premium voices are the next most natural.")
                 .font(t.font(12)).foregroundStyle(t.p.textFaint).padding(.vertical, Tok.Space.s2)
         }
         .id(refresh)

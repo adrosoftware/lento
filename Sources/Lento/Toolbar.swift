@@ -280,6 +280,7 @@ struct ListenMenu: View {
             Picker("Voice", selection: Binding(get: { model.prefs.listenVoices[lang] ?? "" },
                                                set: { model.prefs.listenVoices[lang] = $0.isEmpty ? nil : $0 })) {
                 Text("Best Available").tag("")
+                if lang == Voices.systemLanguage { Text("System Voice (Siri or your Mac's choice)").tag(Voices.systemID) }
                 ForEach(Voices.grouped(lang), id: \.title) { g in
                     Section(g.title) {
                         ForEach(g.voices, id: \.identifier) { v in

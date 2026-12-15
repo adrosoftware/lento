@@ -36,7 +36,10 @@ speed. While an article is being read, the waveform button next to Listen change
 speed on the spot: Lento starts the current paragraph again with the new one, not the whole article.
 Changes in Settings take effect the same way.
 
-Apple keeps Siri's own voices for its apps. The most natural voices apps can use are the **Premium**
+For your Mac's own language, Lento reads with the **system voice** unless you have a Premium or
+Enhanced voice installed. The system voice is the one set in System Settings › Accessibility ›
+Read & Speak, and it can be a **Siri voice**: that is the only way an app can read with one. You can
+also pick "System voice" yourself in the voice menu. The next most natural voices are the **Premium**
 and **Enhanced** ones. Apps can only list voices already on the Mac, so download them once:
 
 - **macOS 26:** System Settings › Accessibility › Read & Speak, click ⓘ next to System voice, then
