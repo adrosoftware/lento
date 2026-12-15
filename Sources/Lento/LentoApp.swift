@@ -78,6 +78,9 @@ struct LentoCommands: Commands {
             Button("Find in All Articles") { model.paletteOpen = false; model.searchOpen = true }.keyboardShortcut("f")
             Divider()
             Button("Tidy Up") { model.selection = .tidy }
+            if model.briefAvailable {
+                Button("Today So Far") { model.showBriefAgain(); Task { await model.updateBrief(force: true) } }
+            }
             Button("Mark All as Read") { model.markAllRead() }.keyboardShortcut("k", modifiers: [.command, .option])
         }
         CommandMenu("Article") {

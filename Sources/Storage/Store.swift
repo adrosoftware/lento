@@ -180,6 +180,16 @@ public final class FeedStore: @unchecked Sendable {
             _ = try? db.execute("ALTER TABLE mutes ADD COLUMN match_case INTEGER NOT NULL DEFAULT 0")
             db.userVersion = 13
         }
+        if db.userVersion < 14 {
+            // v14: "Today so far", the AI brief of each day, kept on this Mac.
+            try db.execute("CREATE TABLE IF NOT EXISTS briefs(day TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at REAL NOT NULL)")
+            db.userVersion = 14
+        }
+        if db.userVersion < 15 {
+            // v15: Lento's own entries (the day's brief) live in a hidden feed of kind 1.
+            _ = try? db.execute("ALTER TABLE feeds ADD COLUMN kind INTEGER NOT NULL DEFAULT 0")
+            db.userVersion = 15
+        }
     }
 
     // MARK: Mutes
@@ -222,7 +232,7 @@ public final class FeedStore: @unchecked Sendable {
             }
             let cond = parts.map(\.clause).joined(separator: " OR ")
             let args: [Any?] = parts.flatMap(\.args)
-            try db.execute("UPDATE articles AS a SET muted = CASE WHEN \(cond) THEN 1 ELSE 0 END WHERE 1 = 1\(scopeAnd)", args: args)
+            try db.execute("UPDATE articles AS a SET muted = CASE WHEN \(cond) AND a.feed_id NOT IN (SELECT id FROM feeds WHERE kind = 1) THEN 1 ELSE 0 END WHERE 1 = 1\(scopeAnd)", args: args)
             return Int(try db.scalarInt("SELECT COUNT(*) FROM articles WHERE muted = 1\(scope.isEmpty ? "" : " AND feed_id = \(feedID!)")"))
         }
     }
@@ -322,7 +332,7 @@ public final class FeedStore: @unchecked Sendable {
     }
 
     public func feeds() -> [Feed] {
-        ((try? db.query("SELECT * FROM feeds WHERE removed_at IS NULL ORDER BY title COLLATE NOCASE")) ?? []).map(feed(from:))
+        ((try? db.query("SELECT * FROM feeds WHERE removed_at IS NULL AND kind = 0 ORDER BY title COLLATE NOCASE")) ?? []).map(feed(from:))
     }
 
     public func feed(_ id: Int64) -> Feed? {
@@ -388,7 +398,7 @@ public final class FeedStore: @unchecked Sendable {
     public func notificationBatch(afterID: Int64, smartFeeds smart: [SmartFeed], limit: Int = 300) -> [NotificationGroup] {
         let rows = ((try? db.query("""
             SELECT \(Self.summaryColumns) FROM articles a JOIN feeds f ON f.id = a.feed_id
-            WHERE a.id > ? AND a.read = 0 AND a.muted = 0 AND f.removed_at IS NULL
+            WHERE a.id > ? AND a.read = 0 AND a.muted = 0 AND f.removed_at IS NULL AND f.kind = 0
             ORDER BY a.published_at DESC LIMIT ?
             """, afterID, limit)) ?? []).map(summary)
         guard !rows.isEmpty else { return [] }
@@ -434,6 +444,133 @@ public final class FeedStore: @unchecked Sendable {
     }
     public func purgeRemoved() throws {
         try db.execute("DELETE FROM feeds WHERE removed_at IS NOT NULL")
+    }
+
+    // MARK: Today brief
+
+    public func brief(day: String) -> DailyBrief.Brief? {
+        guard let j = try? db.query("SELECT json FROM briefs WHERE day = ?", day).first?.string("json") else { return nil }
+        return try? JSONDecoder().decode(DailyBrief.Brief.self, from: Data(j.utf8))
+    }
+
+    /// The last brief before `day` ("Yesterday's brief").
+    public func briefBefore(day: String) -> DailyBrief.Brief? {
+        guard let j = try? db.query("SELECT json FROM briefs WHERE day < ? ORDER BY day DESC LIMIT 1", day).first?.string("json") else { return nil }
+        return try? JSONDecoder().decode(DailyBrief.Brief.self, from: Data(j.utf8))
+    }
+
+    /// The hidden feed that holds the day's briefs as articles. Made the first time it's needed.
+    public func briefFeedID(now: Date = Date()) throws -> Int64 {
+        if let id = try db.query("SELECT id FROM feeds WHERE kind = 1 LIMIT 1").first?.int("id") { return id }
+        let unsorted = try db.query("SELECT id FROM collections WHERE is_system = 1 ORDER BY id LIMIT 1").first?.int("id") ?? 1
+        try db.execute("INSERT INTO feeds(url, title, collection_id, subscribed_at, kind) VALUES ('lento:brief', 'Lento', ?, ?, 1)", unsorted, now)
+        return db.lastInsertID
+    }
+
+    public func briefArticleID(day: String) -> Int64? {
+        guard let f = try? briefFeedID() else { return nil }
+        return try? db.query("SELECT id FROM articles WHERE feed_id = ? AND guid = ?", f, DailyBrief.guid(day: day)).first?.int("id")
+    }
+
+    /// Write the day's brief entry: made the first time (dated then), its text replaced after.
+    /// `unread` marks it unread again (there's something new in it).
+    @discardableResult
+    public func writeBriefArticle(day: String, title: String, html: String, plain: String, preview: String,
+                                  at: Date, unread: Bool) throws -> Int64 {
+        let f = try briefFeedID(now: at)
+        let guid = DailyBrief.guid(day: day)
+        return try db.transaction {
+            if let id = try db.query("SELECT id FROM articles WHERE feed_id = ? AND guid = ?", f, guid).first?.int("id") {
+                try db.execute("UPDATE articles SET title = ?, content = ?, preview = ?, word_count = ?, received_at = ?, published_at = ?\(unread ? ", read = 0" : "") WHERE id = ?",
+                               title, html, preview, plain.split(whereSeparator: \.isWhitespace).count, at, at, id)
+                try db.execute("DELETE FROM articles_fts WHERE rowid = ?", id)
+                try db.execute("INSERT INTO articles_fts(rowid, title, body) VALUES (?, ?, ?)", id, title, plain)
+                return id
+            }
+            try db.execute("""
+                INSERT INTO articles(feed_id, guid, url, title, author, preview, content, published_at, received_at, word_count, read)
+                VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, ?)
+                """, f, guid, title, preview, html, at, at, plain.split(whereSeparator: \.isWhitespace).count, unread ? 0 : 1)
+            let id = db.lastInsertID
+            try db.execute("INSERT INTO articles_fts(rowid, title, body) VALUES (?, ?, ?)", id, title, plain)
+            return id
+        }
+    }
+
+    /// Past days' entries keep "Today so far" until renamed for their day.
+    public func retitleBriefs(now: Date = Date()) throws {
+        guard let f = try? briefFeedID() else { return }
+        let today = DailyBrief.guid(day: DailyBrief.day(now))
+        for r in try db.query("SELECT id, guid, title FROM articles WHERE feed_id = ? AND guid != ?", f, today) {
+            guard let id = r.int("id"), let g = r.string("guid"), g.hasPrefix("brief-") else { continue }
+            let want = DailyBrief.title(day: String(g.dropFirst(6)), now: now)
+            if r.string("title") != want {
+                try db.execute("UPDATE articles SET title = ? WHERE id = ?", want, id)
+                try db.execute("UPDATE articles_fts SET title = ? WHERE rowid = ?", want, id)
+            }
+        }
+    }
+
+    /// Delete a day's brief (its entry and what it knows). Nothing to keep from coming back: it's ours.
+    public func deleteBrief(day: String) throws {
+        let f = try briefFeedID()
+        try db.execute("DELETE FROM articles WHERE feed_id = ? AND guid = ?", f, DailyBrief.guid(day: day))
+        try db.execute("DELETE FROM briefs WHERE day = ?", day)
+    }
+
+    public func isBrief(articleID: Int64) -> Bool {
+        (try? db.query("SELECT 1 FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id = ? AND f.kind = 1", articleID).first) != nil
+    }
+
+    /// Titles and feeds of the brief's sources, for its links.
+    public func briefLinkSources(_ ids: [Int64]) -> [Int64: (title: String, feed: String)] {
+        guard !ids.isEmpty else { return [:] }
+        let list = Set(ids).map(String.init).joined(separator: ",")
+        var out: [Int64: (title: String, feed: String)] = [:]
+        for r in (try? db.query("SELECT a.id, a.title, COALESCE(NULLIF(f.title, ''), f.url) AS feed FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id IN (\(list))")) ?? [] {
+            if let id = r.int("id") { out[id] = (r.string("title") ?? "", r.string("feed") ?? "") }
+        }
+        return out
+    }
+
+    /// Feed names for the brief's source chips (articles that are gone are left out).
+    public func briefSources(_ ids: [Int64]) -> [Int64: String] {
+        guard !ids.isEmpty else { return [:] }
+        let list = Set(ids).map(String.init).joined(separator: ",")
+        var out: [Int64: String] = [:]
+        for r in (try? db.query("SELECT a.id, COALESCE(NULLIF(f.title, ''), f.url) AS feed FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id IN (\(list))")) ?? [] {
+            if let id = r.int("id") { out[id] = r.string("feed") ?? "" }
+        }
+        return out
+    }
+
+    public func saveBrief(_ b: DailyBrief.Brief) throws {
+        let j = String(decoding: try JSONEncoder().encode(b), as: UTF8.self)
+        try db.execute("INSERT OR REPLACE INTO briefs(day, json, updated_at) VALUES (?, ?, ?)", b.day, j, b.updatedAt)
+        // A month of briefs is plenty.
+        try db.execute("DELETE FROM briefs WHERE day NOT IN (SELECT day FROM briefs ORDER BY day DESC LIMIT 31)")
+        // Their entries go after a month too, unless starred.
+        if let f = try? briefFeedID() {
+            try db.execute("DELETE FROM articles WHERE feed_id = ? AND starred = 0 AND published_at < ?", f, b.updatedAt.addingTimeInterval(-31 * 86_400))
+        }
+    }
+
+    /// Articles received since `start`, not muted, from feeds still subscribed; only these
+    /// collections when given.
+    public func briefCandidates(since start: Date, collections: [Int64] = [], skipRead: Bool = false) -> [DailyBrief.Item] {
+        var sql = """
+            SELECT a.id, a.title, a.preview, a.received_at, COALESCE(NULLIF(f.title, ''), f.url) AS feed
+            FROM articles a JOIN feeds f ON f.id = a.feed_id
+            WHERE a.received_at >= ? AND a.muted = 0 AND f.removed_at IS NULL AND f.kind = 0
+            """
+        if !collections.isEmpty { sql += " AND f.collection_id IN (\(collections.map(String.init).joined(separator: ",")))" }
+        if skipRead { sql += " AND a.read = 0" }
+        sql += " ORDER BY a.received_at DESC LIMIT 400"
+        return ((try? db.query(sql, start)) ?? []).compactMap { r in
+            guard let id = r.int("id") else { return nil }
+            return DailyBrief.Item(id: id, title: r.string("title") ?? "", feed: r.string("feed") ?? "",
+                                   preview: r.string("preview") ?? "", received: r.date("received_at") ?? start)
+        }
     }
 
     // MARK: Deleting articles
@@ -714,10 +851,12 @@ public final class FeedStore: @unchecked Sendable {
         case .collection(let id):
             let ids = Self.descendants(of: id, in: collections())
             whereSQL.append("f.collection_id IN (\(ids.map(String.init).joined(separator: ",")))")
+            whereSQL.append("f.kind = 0")
         case .smart(let rule):
             let all = Dictionary(smartFeeds().map { ($0.id, $0.rule) }, uniquingKeysWith: { a, _ in a })
             let c = SmartRuleCompiler.compile(rule, collections: collections(), smartFeeds: all, now: now)
             whereSQL.append(c.sql); args.append(contentsOf: c.args.map { $0 as Any? })
+            whereSQL.append("f.kind = 0")
         case .tags(let tagIDs, let matchAll):
             if !tagIDs.isEmpty {
                 let clause = "(EXISTS (SELECT 1 FROM article_tags t WHERE t.article_id = a.id AND t.tag_id = ?) OR EXISTS (SELECT 1 FROM feed_tags t WHERE t.feed_id = a.feed_id AND t.tag_id = ?))"
@@ -968,7 +1107,7 @@ public final class FeedStore: @unchecked Sendable {
               (SELECT COUNT(*) FROM articles a WHERE a.feed_id = f.id) AS cnt,
               (SELECT COALESCE(SUM(LENGTH(content) + LENGTH(preview) + COALESCE(LENGTH(full_content), 0)), 0)
                  FROM articles a WHERE a.feed_id = f.id) AS bytes
-            FROM feeds f WHERE f.removed_at IS NULL ORDER BY f.title COLLATE NOCASE
+            FROM feeds f WHERE f.removed_at IS NULL AND f.kind = 0 ORDER BY f.title COLLATE NOCASE
             """
         return ((try? db.query(sql, fromDay, fromDay)) ?? []).map { r in
             FeedHealth(feedID: r.int("id")!, title: r.string("title") ?? "", url: r.string("url") ?? "",
@@ -1012,7 +1151,7 @@ public final class FeedStore: @unchecked Sendable {
                 let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
                 let filter = """
                     FROM articles WHERE read = 1 AND starred = 0 AND published_at < ?
-                      AND feed_id IN (SELECT id FROM feeds WHERE collection_id = ?)
+                      AND feed_id IN (SELECT id FROM feeds WHERE collection_id = ? AND kind = 0)
                       AND NOT EXISTS (SELECT 1 FROM article_tags t WHERE t.article_id = articles.id)
                     """
                 try db.execute("INSERT OR IGNORE INTO tombstones(feed_id, guid, deleted_at) SELECT feed_id, guid, ? \(filter)", now, cutoff, c.id)

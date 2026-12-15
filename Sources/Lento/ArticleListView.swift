@@ -122,6 +122,9 @@ struct ArticleRow: View {
                     HStack(spacing: 5) {
                         if let f = model.feed(article.feedID) {
                             FeedIcon(iconURL: f.iconURL, siteURL: f.siteURL, feedURL: f.url, title: f.displayTitle, size: 12)
+                        } else if model.isBrief(article) {
+                            Image(systemName: "sparkle").font(.system(size: t.s(10), weight: .semibold)).foregroundStyle(t.p.accent)
+                                .frame(width: 12, height: 12)
                         }
                         Text(article.feedTitle).font(t.font(Tok.Typo.rowMeta - 0.5)).foregroundStyle(t.p.textFaint).lineLimit(1)
                     }

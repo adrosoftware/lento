@@ -116,6 +116,7 @@ final class AppModel {
     }
 
     func openFeed(_ id: Int64) {
+        guard id != briefFeedID else { return }
         if selection == .feed(id) { selectedArticleID = nil; detail = .feed(id) } else { selection = .feed(id) }
     }
     var scope: TimeWindow = .all { didSet { if scope != oldValue { reloadArticles() } } }
@@ -211,10 +212,21 @@ final class AppModel {
         try? store.purgeRemoved()
         if let m = Launch.ollamaModel {
             prefs.aiConfig = AIConfig(kind: .ollama, model: m)
-            prefs.aiSummaryConsent = true; prefs.aiPriorityConsent = true
+            prefs.aiSummaryConsent = true; prefs.aiPriorityConsent = true; prefs.aiBriefConsent = true
             prefs.sortPriority = Launch.string("LentoSort") == "priority"
         }
         refreshAIReady()
+        #if DEBUG || LENTO_DEV
+        // -LentoBrief YES: write or update today's brief right away, and print how long it took.
+        // -LentoOpenBrief YES: open today's brief (for screenshots).
+        if UserDefaults.standard.bool(forKey: "LentoOpenBrief") {
+            Task { try? await Task.sleep(for: .seconds(1.2)); self.selection = .window(.today); self.loadBrief(); self.reloadArticles()
+                   if let id = self.todayBriefID { self.selectedArticleID = id } }
+        }
+        if UserDefaults.standard.bool(forKey: "LentoBrief") {
+            Task { try? await Task.sleep(for: .seconds(1)); await self.updateBrief(force: true); print("PERF brief done: \(self.briefError ?? "ok")"); fflush(stdout) }
+        }
+        #endif
         reloadSidebar()
         reloadArticles()
         scheduleRefresh()
@@ -501,6 +513,10 @@ final class AppModel {
             articles = found; storyCopies = [:]
         }
         if usingPriority { sortByPriority(); Task { await rankUnranked() } }
+        // Today's brief stays at the top of the list.
+        if !prefs.sortOldestFirst, let b = todayBriefID, let i = articles.firstIndex(where: { $0.id == b }), i > 0 {
+            articles.insert(articles.remove(at: i), at: 0)
+        }
         if let id = selectedArticleID, !articles.contains(where: { $0.id == id }) { selectedArticleID = nil }
         updateBadge()
         if showsCalendar { loadDayCounts() } else if !dayCounts.isEmpty { dayCounts = [:] }
@@ -887,7 +903,23 @@ final class AppModel {
                 ?? articles.prefix(i).last(where: { !picked.contains($0.id) })?.id
         }()
         if let l = listeningID, all.contains(l) { Listener.shared.stop() }
-        do { try store.deleteArticles(all) } catch { show("Couldn't delete: \(error.localizedDescription)"); return }
+        // A brief is Lento's own: deleting it removes that day's brief, with nothing to hold back.
+        let briefs = all.filter { store.isBrief(articleID: $0) }
+        if !briefs.isEmpty {
+            for id in briefs {
+                guard let g = try? store.db.query("SELECT guid FROM articles WHERE id = ?", id).first?.string("guid"), g.hasPrefix("brief-") else { continue }
+                let day = String(g.dropFirst(6))
+                try? store.deleteBrief(day: day)
+                if day == DailyBrief.day(Date()) { dismissBrief(); brief = nil }
+            }
+            if briefs.count == all.count {
+                selectedArticleID = next
+                reloadArticles()
+                show("Brief deleted")
+                return
+            }
+        }
+        do { try store.deleteArticles(all.filter { !briefs.contains($0) }) } catch { show("Couldn't delete: \(error.localizedDescription)"); return }
         lastDeleted = keys; lastRemoved = []
         selectedArticleID = next
         reloadArticles(); reloadSidebar(); updateBadge()
@@ -939,6 +971,7 @@ final class AppModel {
         let t1 = CACurrentMediaTime()
         if added > 0 { reloadArticles() }
         sendNotifications()
+        if briefAvailable { Task { await updateBrief() } }
         let t2 = CACurrentMediaTime()
         updateTidySuggestions()
         #if DEBUG || LENTO_DEV
@@ -1007,7 +1040,7 @@ final class AppModel {
     }
 
     func updateBadge() {
-        let n = Int((try? store.db.scalarInt("SELECT COUNT(*) FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.read = 0 AND a.muted = 0 AND f.removed_at IS NULL")) ?? 0)
+        let n = Int((try? store.db.scalarInt("SELECT COUNT(*) FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.read = 0 AND a.muted = 0 AND f.removed_at IS NULL AND f.kind = 0")) ?? 0)
         let label: String? = prefs.dockBadge && n > 0 ? "\(n)" : nil
         if NSApp?.dockTile.badgeLabel != label { NSApp?.dockTile.badgeLabel = label }
         updateMenuBar(unread: n)
@@ -1313,7 +1346,7 @@ final class AppModel {
     /// Rank the unread articles that have no score yet, 15 at a time, re-sorting after each batch.
     func rankUnranked() async {
         guard usingPriority, !ranking else { return }
-        let todo = articles.filter { !$0.read && priority[$0.id] == nil && !rankTried.contains($0.id) }.prefix(120)
+        let todo = articles.filter { !$0.read && priority[$0.id] == nil && !rankTried.contains($0.id) && !isBrief($0) }.prefix(120)
         guard !todo.isEmpty else { return }
         ranking = true
         defer {
@@ -1352,6 +1385,142 @@ final class AppModel {
                 show("Priority sort: \((error as? AIError)?.description ?? error.localizedDescription)")
                 return
             }
+        }
+    }
+
+    // MARK: Today brief
+
+    var brief: DailyBrief.Brief?
+    var briefWorking = false
+    var briefError: String?
+    var briefCollapsed = false
+    /// The day the reader closed the card (it comes back the next day).
+    var briefDismissedDay: String? = UserDefaults.standard.string(forKey: "briefDismissedDay")
+    /// Articles waiting for the next update.
+    var briefPending = 0
+
+    var briefAvailable: Bool { aiReady && prefs.aiBrief }
+    /// The hidden feed holding the briefs as articles.
+    @ObservationIgnored lazy var briefFeedID: Int64? = try? store.briefFeedID()
+    /// Today's entry in the lists.
+    var todayBriefID: Int64?
+
+    func isBrief(_ a: ArticleSummary) -> Bool { a.feedID == briefFeedID }
+    func isBrief(_ a: Article) -> Bool { a.feedID == briefFeedID }
+
+    func loadBrief(now: Date = Date()) {
+        let today = DailyBrief.day(now)
+        if brief?.day != today { brief = store.brief(day: today); try? store.retitleBriefs(now: now) }
+        briefPending = DailyBrief.pick(briefCandidates(now: now), brief: brief, now: now).count
+        syncBriefEntry(now: now)
+    }
+
+    /// Make sure today's entry is in the lists (an invitation to start, before the first brief),
+    /// unless the reader deleted it today.
+    func syncBriefEntry(now: Date = Date()) {
+        let today = DailyBrief.day(now)
+        guard briefAvailable, briefDismissedDay != today else { todayBriefID = nil; return }
+        if let id = store.briefArticleID(day: today) { todayBriefID = id; return }
+        if let b = brief, !b.isEmpty { writeBriefEntry(b, unread: true, now: now); return }
+        todayBriefID = try? store.writeBriefArticle(day: today, title: DailyBrief.title(day: today, now: now), html: "", plain: "",
+                                                     preview: "A short brief of today's articles, kept up to date as new ones arrive.",
+                                                     at: now, unread: true)
+        if todayBriefID != nil, case .window = selection { reloadArticles() }
+    }
+
+    func writeBriefEntry(_ b: DailyBrief.Brief, unread: Bool, now: Date = Date()) {
+        let ids = b.themes.flatMap(\.articleIDs) + b.updates.flatMap { $0.lines.flatMap(\.articleIDs) }
+        let a = DailyBrief.article(b, sources: store.briefLinkSources(ids))
+        todayBriefID = try? store.writeBriefArticle(day: b.day, title: DailyBrief.title(day: b.day, now: now), html: a.html, plain: a.plain,
+                                                     preview: a.preview, at: b.updatedAt, unread: unread)
+        reloadArticles()
+        if let id = todayBriefID, selectedArticleID == id { current = store.article(id) }
+    }
+
+    /// A link in the brief: lento://article/123.
+    func openLentoURL(_ url: URL) -> Bool {
+        guard url.scheme == "lento", url.host == "article", let id = Int64(url.lastPathComponent) else { return false }
+        openBriefArticle(id)
+        return true
+    }
+
+    func briefCandidates(now: Date) -> [DailyBrief.Item] {
+        store.briefCandidates(since: Calendar.current.startOfDay(for: now), collections: prefs.aiBriefCollections,
+                              skipRead: prefs.aiBriefSkipRead)
+    }
+
+    /// A source chip: the article in the list, or on its own when the list doesn't hold it.
+    func openBriefArticle(_ id: Int64) {
+        if articles.contains(where: { $0.id == id }) {
+            selectedArticleID = id
+        } else if let a = store.article(id) {
+            current = a; currentTags = store.tags(forArticle: id)
+        }
+        detail = .article
+    }
+
+    func dismissBrief() {
+        let d = DailyBrief.day(Date())
+        briefDismissedDay = d
+        UserDefaults.standard.set(d, forKey: "briefDismissedDay")
+        todayBriefID = nil
+    }
+
+    func showBriefAgain() {
+        briefDismissedDay = nil
+        UserDefaults.standard.removeObject(forKey: "briefDismissedDay")
+        selection = .window(.today)
+        syncBriefEntry()
+        reloadArticles()
+        if let id = todayBriefID { selectedArticleID = id }
+    }
+
+    /// Bring the brief up to date with the articles that arrived since the last update. By itself
+    /// (after a refresh) it runs at most once per interval and not in Low Power Mode; `force` is
+    /// the reader asking.
+    func updateBrief(force: Bool = false, now: Date = Date()) async {
+        guard briefAvailable, !briefWorking else { return }
+        loadBrief(now: now)
+        guard force || prefs.aiBriefConsent else { return }
+        if !force, briefDismissedDay == DailyBrief.day(now) { return }
+        if !force, ProcessInfo.processInfo.isLowPowerModeEnabled { return }
+        let items = DailyBrief.pick(briefCandidates(now: now), brief: brief, now: now)
+        guard DailyBrief.due(brief: brief, now: now, interval: prefs.aiBriefInterval, newCount: items.count, force: force) else {
+            if force && items.isEmpty { briefError = nil }
+            return
+        }
+        guard prefs.aiLimit.allows(used: store.aiUsage().requests) else { briefError = AIError.usageLimitReached.description; return }
+        prefs.aiBriefConsent = true
+        briefWorking = true
+        briefError = nil
+        defer { briefWorking = false }
+        let started = Date()
+        do {
+            let p = try aiProvider()
+            let r = try await p.chat(system: DailyBrief.system,
+                                     messages: [AIMessage(.user, DailyBrief.prompt(brief: brief, items: items, now: now))],
+                                     maxTokens: 8192)   // a ceiling: local models think at length first
+            try? store.aiRecordUsage(input: r.inputTokens, output: r.outputTokens)
+            #if DEBUG || LENTO_DEV
+            if let path = UserDefaults.standard.string(forKey: "LentoBriefAnswer") { try? r.text.write(toFile: path, atomically: true, encoding: .utf8) }
+            #endif
+            guard let merged = DailyBrief.merge(r.text, into: brief, items: items, now: now, model: r.model) else {
+                briefError = "The brief couldn't be read from the answer. Try again, or another model in Settings › AI."
+                return
+            }
+            try? store.saveBrief(merged)
+            brief = merged
+            briefPending = 0
+            writeBriefEntry(merged, unread: selectedArticleID != todayBriefID || selectedArticleID == nil)
+            #if DEBUG || LENTO_DEV
+            if UserDefaults.standard.bool(forKey: "LentoBrief") {
+                print(String(format: "PERF brief: %d articles, %.1f s, %d in / %d out tokens", items.count, Date().timeIntervalSince(started),
+                             r.inputTokens, r.outputTokens)); fflush(stdout)
+            }
+            #endif
+            _ = started
+        } catch {
+            briefError = (error as? AIError)?.description ?? error.localizedDescription
         }
     }
 

@@ -66,6 +66,13 @@ struct Prefs: Codable, Equatable {
     /// The list is sorted by Priority (chosen in the sort menu).
     var sortPriority = false
     var aiPriorityConsent = false
+    /// "Today so far" at the top of Today (only when AI is set up).
+    var aiBrief = true
+    var aiBriefConsent = false
+    var aiBriefInterval: DailyBrief.Interval = .twoHours
+    /// Only these collections feed the brief; empty for every feed.
+    var aiBriefCollections: [Int64] = []
+    var aiBriefSkipRead = false
     var hasOnboarded = false
 
     static let key = "prefs.v1"
@@ -121,6 +128,11 @@ struct Prefs: Codable, Equatable {
         aiPriority = (try? c.decode(Bool.self, forKey: .aiPriority)) ?? d.aiPriority
         sortPriority = (try? c.decode(Bool.self, forKey: .sortPriority)) ?? d.sortPriority
         aiPriorityConsent = (try? c.decode(Bool.self, forKey: .aiPriorityConsent)) ?? d.aiPriorityConsent
+        aiBrief = (try? c.decode(Bool.self, forKey: .aiBrief)) ?? d.aiBrief
+        aiBriefConsent = (try? c.decode(Bool.self, forKey: .aiBriefConsent)) ?? d.aiBriefConsent
+        aiBriefInterval = (try? c.decode(DailyBrief.Interval.self, forKey: .aiBriefInterval)) ?? d.aiBriefInterval
+        aiBriefCollections = (try? c.decode([Int64].self, forKey: .aiBriefCollections)) ?? d.aiBriefCollections
+        aiBriefSkipRead = (try? c.decode(Bool.self, forKey: .aiBriefSkipRead)) ?? d.aiBriefSkipRead
         hasOnboarded = (try? c.decode(Bool.self, forKey: .hasOnboarded)) ?? d.hasOnboarded
     }
 }

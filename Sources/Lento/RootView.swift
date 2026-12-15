@@ -184,7 +184,19 @@ struct RootView: View {
         switch model.detail {
         case .feed(let id): FeedPageView(feedID: id)
         case .article:
-            if let a = model.current {
+            if let a = model.current, model.isBrief(a) {
+                // Lento's own entry: today's brief (with its bar), or a past day's.
+                VStack(spacing: 0) {
+                    let today = a.id == model.todayBriefID
+                    if today && a.content.isEmpty {
+                        BriefStart()
+                    } else {
+                        if today { BriefBar() }
+                        ArticleView(article: a)
+                    }
+                }
+                .environment(\.openURL, OpenURLAction { url in model.openLentoURL(url) ? .handled : .systemAction })
+            } else if let a = model.current {
                 ArticleView(article: a)
             } else if model.feeds.isEmpty {
                 // The list already explains what to do; keep the reader quiet.

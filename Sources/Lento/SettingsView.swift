@@ -6,6 +6,7 @@ import SwiftUI
 import AVFoundation
 import AI
 import Storage
+import ReaderCore
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
     case general, appearance, reading, ai
@@ -373,9 +374,31 @@ struct AISettings: View {
                     SettingsRow(label: "Priority sort", hint: "Adds Priority to the sort menu. Sends titles, feed names and how often you open each feed, never article text. Newest first stays the default.") {
                         Toggle("", isOn: $model.prefs.aiPriority).toggleStyle(.ps).labelsHidden()
                     }
+                    SettingsRow(label: "Today so far", hint: "A brief of the day at the top of Today, updated as articles arrive. Each update sends only the new articles' titles, feed names and first lines (up to \(DailyBrief.maxItems), about \(DailyBrief.estimatedTokens().formatted()) tokens at most) with the brief so far. Skipped in Low Power Mode unless you ask.") {
+                        Toggle("", isOn: $model.prefs.aiBrief).toggleStyle(.ps).labelsHidden()
+                    }
+                    if model.prefs.aiBrief {
+                        SettingsRow(label: "Update the brief", hint: "After a refresh brings new articles, at most this often.") {
+                            Picker("", selection: $model.prefs.aiBriefInterval) {
+                                ForEach(DailyBrief.Interval.allCases) { Text($0.label).tag($0) }
+                            }
+                            .labelsHidden().fixedSize()
+                        }
+                        SettingsRow(label: "Brief from", hint: "Which feeds the brief reads.") {
+                            Picker("", selection: Binding(get: { model.prefs.aiBriefCollections.first ?? 0 },
+                                                          set: { model.prefs.aiBriefCollections = $0 == 0 ? [] : [$0] })) {
+                                Text("All feeds").tag(Int64(0))
+                                ForEach(model.collections) { c in Text(c.name).tag(c.id) }
+                            }
+                            .labelsHidden().fixedSize()
+                        }
+                        SettingsRow(label: "Leave out articles I've read", hint: "") {
+                            Toggle("", isOn: $model.prefs.aiBriefSkipRead).toggleStyle(.ps).labelsHidden()
+                        }
+                    }
                     SettingsRow(label: "Ask before sending", hint: "Show again what is sent, the next time you use each feature.") {
-                        Button("Ask Again") { model.prefs.aiSummaryConsent = false; model.prefs.aiPriorityConsent = false; model.prefs.sortPriority = false }
-                            .disabled(!model.prefs.aiSummaryConsent && !model.prefs.aiPriorityConsent)
+                        Button("Ask Again") { model.prefs.aiSummaryConsent = false; model.prefs.aiPriorityConsent = false; model.prefs.sortPriority = false; model.prefs.aiBriefConsent = false }
+                            .disabled(!model.prefs.aiSummaryConsent && !model.prefs.aiPriorityConsent && !model.prefs.aiBriefConsent)
                     }
                 }
                 SettingsGroup(title: "Usage") {
