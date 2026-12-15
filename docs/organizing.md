@@ -52,6 +52,12 @@ where it looks: title or text, title, author, or link. Muted articles disappear 
 calendar, the unread count and notifications. Search still finds them, and "Show muted articles"
 brings them back into the lists.
 
+A mute matches the same way as a Smart Feed text rule: contains word (the default: "AI" hides
+"AI" but not "Air"; commas for several, such as `AI, crypto`), contains text (any part of a word),
+begins with, is, or matches pattern. Aa makes it match case. While you type, the editor says how many
+articles it would hide. Each muted term shows how it matches. Mutes made before 1.0.2 keep matching
+any part of a word.
+
 ## Same story once
 
 When several feeds carry the same story (the same link, ignoring tracking bits, or nearly the same

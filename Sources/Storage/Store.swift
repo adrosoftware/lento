@@ -174,22 +174,36 @@ public final class FeedStore: @unchecked Sendable {
             try db.execute("CREATE INDEX IF NOT EXISTS tombstones_reader ON tombstones(feed_id, by_reader)")
             db.userVersion = 12
         }
+        if db.userVersion < 13 {
+            // v13: mutes match like Smart Feed text rules. Existing ones keep matching any part of a word.
+            _ = try? db.execute("ALTER TABLE mutes ADD COLUMN mode TEXT NOT NULL DEFAULT 'text'")
+            _ = try? db.execute("ALTER TABLE mutes ADD COLUMN match_case INTEGER NOT NULL DEFAULT 0")
+            db.userVersion = 13
+        }
     }
 
     // MARK: Mutes
 
     public func mutes() -> [MuteRule] {
-        ((try? db.query("SELECT id, term, field, feed_id FROM mutes ORDER BY feed_id IS NOT NULL, term COLLATE NOCASE")) ?? []).map {
+        ((try? db.query("SELECT id, term, field, feed_id, mode, match_case FROM mutes ORDER BY feed_id IS NOT NULL, term COLLATE NOCASE")) ?? []).map {
             MuteRule(id: $0.int("id")!, term: $0.string("term") ?? "", field: MuteRule.Field(rawValue: $0.string("field") ?? "") ?? .anywhere,
-                     feedID: $0.int("feed_id"))
+                     feedID: $0.int("feed_id"), mode: MuteRule.Mode(rawValue: $0.string("mode") ?? "") ?? .text,
+                     matchCase: $0.bool("match_case"))
         }
     }
 
     @discardableResult
     public func addMute(_ m: MuteRule, now: Date = Date()) throws -> Int64 {
-        try db.execute("INSERT INTO mutes(term, field, feed_id, created_at) VALUES (?, ?, ?, ?)",
-                       m.cleanTerm, m.field.rawValue, m.feedID, now)
+        try db.execute("INSERT INTO mutes(term, field, feed_id, created_at, mode, match_case) VALUES (?, ?, ?, ?, ?, ?)",
+                       m.cleanTerm, m.field.rawValue, m.feedID, now, m.mode.rawValue, m.matchCase)
         return db.lastInsertID
+    }
+
+    /// How many articles a mute would hide (for the editor's live count).
+    public func countMatching(_ m: MuteRule) -> Int {
+        guard let part = m.sql else { return 0 }
+        let feed = m.feedID.map { " AND a.feed_id = \($0)" } ?? ""
+        return (try? db.query("SELECT COUNT(*) AS n FROM articles a WHERE \(part.clause)\(feed)", args: part.args).first?.int("n")).flatMap { $0 }.map(Int.init) ?? 0
     }
 
     public func deleteMute(_ id: Int64) throws { try db.execute("DELETE FROM mutes WHERE id = ?", id) }

@@ -17,14 +17,49 @@ public struct MuteRule: Identifiable, Hashable, Sendable {
             }
         }
     }
+    /// How the term is matched, as in Smart Feed text rules.
+    public enum Mode: String, CaseIterable, Sendable {
+        /// Whole words or phrases; commas separate alternatives. New mutes use this.
+        case word
+        /// Any part of a word. Mutes made before 1.0.2 keep this.
+        case text
+        case beginsWith
+        case exact = "is"
+        /// A regular expression.
+        case pattern
+        public var label: String {
+            switch self {
+            case .word: "word"
+            case .text: "text"
+            case .beginsWith: "begins with"
+            case .exact: "is"
+            case .pattern: "pattern"
+            }
+        }
+    }
+
     public var id: Int64
     public var term: String
     public var field: Field
     /// Only this feed; nil for every feed.
     public var feedID: Int64?
+    public var mode: Mode
+    public var matchCase: Bool
 
-    public init(id: Int64 = 0, term: String, field: Field = .anywhere, feedID: Int64? = nil) {
-        self.id = id; self.term = term; self.field = field; self.feedID = feedID
+    public init(id: Int64 = 0, term: String, field: Field = .anywhere, feedID: Int64? = nil, mode: Mode = .text, matchCase: Bool = false) {
+        self.id = id; self.term = term; self.field = field; self.feedID = feedID; self.mode = mode; self.matchCase = matchCase
+    }
+
+    /// The matcher's spec and mode for this rule (begins with / is become anchored patterns).
+    var matcher: (spec: String, mode: TextMatcher.Mode) {
+        let t = cleanTerm
+        switch mode {
+        case .word: return (t, .word)
+        case .text: return (t, .text)
+        case .pattern: return (t, .pattern)
+        case .beginsWith: return ("^" + NSRegularExpression.escapedPattern(for: t), .pattern)
+        case .exact: return ("^" + NSRegularExpression.escapedPattern(for: t) + "$", .pattern)
+        }
     }
 
     /// The term as typed, trimmed; blank terms never match.
@@ -34,7 +69,11 @@ public struct MuteRule: Identifiable, Hashable, Sendable {
     public func matches(feedID f: Int64, title: String, preview: String, author: String?, url: String?) -> Bool {
         let t = cleanTerm
         guard !t.isEmpty, feedID == nil || feedID == f else { return false }
-        func has(_ s: String?) -> Bool { (s ?? "").range(of: t, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        let m = matcher
+        func has(_ s: String?) -> Bool {
+            if mode == .text, !matchCase { return (s ?? "").range(of: t, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+            return TextMatcher.matches(s ?? "", m.spec, mode: m.mode, matchCase: matchCase)
+        }
         switch field {
         case .anywhere: return has(title) || has(preview)
         case .title: return has(title)
@@ -50,14 +89,22 @@ public struct MuteRule: Identifiable, Hashable, Sendable {
         guard !t.isEmpty else { return nil }
         let pattern = "%" + t.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_") + "%"
-        func like(_ col: String) -> String { "COALESCE(\(col), '') LIKE ? ESCAPE '\\'" }
+        // Plain text without case stays a LIKE, as before; the rest go through lento_match.
+        let plain = mode == .text && !matchCase
+        if !plain, mode == .pattern, TextMatcher.patternError(t) != nil { return nil }
+        let m = matcher
+        let flags = TextMatcher.flags(m.mode, matchCase)
+        func test(_ col: String) -> String {
+            plain ? "COALESCE(\(col), '') LIKE ? ESCAPE '\\'" : "lento_match(\(col), ?, '\(flags)')"
+        }
+        let arg = plain ? pattern : m.spec
         var clause: String
         var args: [String]
         switch field {
-        case .anywhere: clause = "(\(like("a.title")) OR \(like("a.preview")))"; args = [pattern, pattern]
-        case .title: clause = like("a.title"); args = [pattern]
-        case .author: clause = like("a.author"); args = [pattern]
-        case .link: clause = like("a.url"); args = [pattern]
+        case .anywhere: clause = "(\(test("a.title")) OR \(test("a.preview")))"; args = [arg, arg]
+        case .title: clause = test("a.title"); args = [arg]
+        case .author: clause = test("a.author"); args = [arg]
+        case .link: clause = test("a.url"); args = [arg]
         }
         if let feedID { clause = "(a.feed_id = \(feedID) AND \(clause))" }
         return (clause, args)

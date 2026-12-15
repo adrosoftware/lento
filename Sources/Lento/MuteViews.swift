@@ -12,6 +12,12 @@ struct MuteEditor: View {
     var feedID: Int64? = nil
     @State var term = ""
     @State var field: MuteRule.Field = .anywhere
+    @State var mode: MuteRule.Mode = .word
+    @State var matchCase = false
+    @State var wouldHide: Int?
+
+    var draft: MuteRule { MuteRule(term: term, field: field, feedID: feedID, mode: mode, matchCase: matchCase) }
+    var badPattern: String? { mode == .pattern ? TextMatcher.patternError(term.trimmingCharacters(in: .whitespaces)) : nil }
 
     var rules: [MuteRule] { model.mutes.filter { $0.feedID == feedID } }
 
@@ -28,13 +34,49 @@ struct MuteEditor: View {
                     ForEach(MuteRule.Field.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .labelsHidden().fixedSize()
-                PillButton(title: "Mute", quiet: true, action: add).disabled(term.trimmingCharacters(in: .whitespaces).isEmpty)
+                Picker("", selection: $mode) {
+                    Text("contains word").tag(MuteRule.Mode.word)
+                    Text("contains text").tag(MuteRule.Mode.text)
+                    Text("begins with").tag(MuteRule.Mode.beginsWith)
+                    Text("is").tag(MuteRule.Mode.exact)
+                    Text("matches pattern").tag(MuteRule.Mode.pattern)
+                }
+                .labelsHidden().fixedSize()
+                Button { matchCase.toggle() } label: {
+                    Text("Aa").font(t.font(Tok.Typo.small, .semibold))
+                        .foregroundStyle(matchCase ? Color.white : t.p.textMuted)
+                        .frame(width: t.s(26), height: t.s(Tok.Size.smallButton))
+                        .background(matchCase ? t.p.accent : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(matchCase ? Color.clear : t.p.hairline))
+                }
+                .buttonStyle(.plain).help(matchCase ? "Match case: on" : "Match case: off")
+                .accessibilityLabel("Match case").accessibilityValue(matchCase ? "On" : "Off")
+                PillButton(title: "Mute", quiet: true, action: add)
+                    .disabled(term.trimmingCharacters(in: .whitespaces).isEmpty || badPattern != nil)
+            }
+            if let badPattern {
+                Text(badPattern).font(t.font(Tok.Typo.small)).foregroundStyle(.orange)
+            } else if let wouldHide, !term.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text(wouldHide == 0 ? "Hides no articles right now." : wouldHide == 1 ? "Hides 1 article." : "Hides \(wouldHide) articles.")
+                    .font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint)
+            } else if mode == .word {
+                Text("Whole words only: “AI” hides “AI”, not “Air”. Commas for several: AI, crypto.")
+                    .font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint)
             }
             if !rules.isEmpty {
                 FlowLayout(spacing: 6) {
                     ForEach(rules) { r in chip(r) }
                 }
             }
+        }
+        .task(id: "\(term)|\(field.rawValue)|\(mode.rawValue)|\(matchCase)") {
+            let rule = draft
+            guard !rule.cleanTerm.isEmpty, badPattern == nil else { wouldHide = nil; return }
+            try? await Task.sleep(for: .milliseconds(250))
+            if Task.isCancelled { return }
+            let store = model.store
+            let n = await Task.detached { store.countMatching(rule) }.value
+            if !Task.isCancelled { wouldHide = n }
         }
     }
 
@@ -43,6 +85,7 @@ struct MuteEditor: View {
             if r.field != .anywhere {
                 Text(r.field.label.lowercased()).font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint)
             }
+            Text(r.mode.label + (r.matchCase ? " · Aa" : "")).font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint)
             Text(r.term).font(t.font(Tok.Typo.small, .medium)).foregroundStyle(t.p.text)
             Button { model.deleteMute(r.id) } label: {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(t.p.textFaint)
@@ -57,7 +100,8 @@ struct MuteEditor: View {
     func add() {
         let clean = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        model.addMute(MuteRule(term: clean, field: field, feedID: feedID))
+        guard badPattern == nil else { return }
+        model.addMute(MuteRule(term: clean, field: field, feedID: feedID, mode: mode, matchCase: matchCase))
         term = ""
     }
 }
