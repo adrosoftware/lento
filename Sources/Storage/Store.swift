@@ -720,6 +720,7 @@ public final class FeedStore: @unchecked Sendable {
         var fresh: [New] = [], pictures: [(guid: String, url: String)] = []
         var newest: Date?
         var seen = Set<String>()
+        var listedKnown: [String: ParsedItem] = [:]   // items Lento already has, for edits to their text
         for it in items where !it.guid.isEmpty && seen.insert(it.guid).inserted {
             if gone.contains(it.guid) { stillListed.insert(it.guid); continue }
             if !goneLinks.isEmpty || !goneTitles.isEmpty {
@@ -731,14 +732,22 @@ public final class FeedStore: @unchecked Sendable {
             if let hasPicture = known[it.guid] {
                 // A feed that starts sending pictures: articles Lento already has get theirs.
                 if !hasPicture, let thumb = it.thumbnailURL(fallbackBases: bases) { pictures.append((it.guid, thumb)) }
+                if !it.content.isEmpty { listedKnown[it.guid] = it }
                 continue
             }
             let plain = HTML.plainText(it.content)
             fresh.append(New(it: it, date: date, plain: plain, preview: Normalize.preview(it.content),
                              words: plain.split(whereSeparator: { $0.isWhitespace }).count, thumb: it.thumbnailURL(fallbackBases: bases)))
         }
+        let edited = editedItems(feedID: feedID, listedKnown)
         return try db.transaction {
             var added = 0
+            for e in edited {
+                try db.execute("UPDATE articles SET content = ?, preview = ?, word_count = ?, enclosure_url = ?, enclosure_type = ? WHERE id = ?",
+                               e.it.content, e.preview, e.words, e.it.enclosureURL, e.it.enclosureType, e.id)
+                try db.execute("DELETE FROM articles_fts WHERE rowid = ?", e.id)
+                try db.execute("INSERT INTO articles_fts(rowid, title, body) VALUES (?, ?, ?)", e.id, e.title, e.plain)
+            }
             for g in stillListed {
                 try db.execute("UPDATE tombstones SET last_seen_at = ? WHERE feed_id = ? AND guid = ? AND by_reader = 1", now, feedID, g)
             }
@@ -772,6 +781,32 @@ public final class FeedStore: @unchecked Sendable {
             if added > 0 { try applyMutes(feedID: feedID) }
             return added
         }
+    }
+
+    /// Articles whose text the feed has changed since Lento saved them: a writer's edit, or a feed
+    /// that now sends the picture, caption or whole text it used to leave out. Read state, stars
+    /// and the page text Lento fetched stay as they are.
+    private func editedItems(feedID: Int64, _ listed: [String: ParsedItem])
+        -> [(id: Int64, it: ParsedItem, title: String, plain: String, preview: String, words: Int)] {
+        guard !listed.isEmpty else { return [] }
+        var out: [(id: Int64, it: ParsedItem, title: String, plain: String, preview: String, words: Int)] = []
+        let guids = Array(listed.keys)
+        for start in stride(from: 0, to: guids.count, by: 400) {
+            let chunk = Array(guids[start..<min(start + 400, guids.count)])
+            let marks = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+            let rows = (try? db.query("SELECT id, guid, title, content FROM articles WHERE feed_id = ? AND guid IN (\(marks))",
+                                      args: [feedID] + chunk.map { $0 as Any? })) ?? []
+            for r in rows {
+                guard let id = r.int("id"), let g = r.string("guid"), let it = listed[g], let saved = r.string("content"),
+                      saved != it.content else { continue }
+                let plain = HTML.plainText(it.content)
+                // A feed that cuts an item down to a teaser or a "members only" line keeps the text Lento has.
+                if plain.count * 2 < HTML.plainText(saved).count { continue }
+                out.append((id, it, r.string("title") ?? it.title, plain, Normalize.preview(it.content),
+                            plain.split(whereSeparator: { $0.isWhitespace }).count))
+            }
+        }
+        return out
     }
 
     public func recordFetchSuccess(_ id: Int64, etag: String?, lastModified: String?, now: Date = Date()) throws {

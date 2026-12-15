@@ -177,7 +177,7 @@ public enum Normalize {
         }
     }
 
-    static let credit = try! NSRegularExpression(pattern: "^(\\(?(photo(graph)?|image|picture|illustration|credit|source|foto|imagen|fotografía|ilustración)s?( by| credit| courtesy of)?\\s*[:/]|©|\\(c\\) )|(credit|photo|image|foto|imagen): [^.]{1,80}\\)?$|getty images\\)?$|/ (reuters|ap|afp|getty|efe)\\)?$", options: .caseInsensitive)
+    static let credit = try! NSRegularExpression(pattern: "^(\\(?(photo(graph)?|image|picture|illustration|credit|source|foto|imagen|fotografía|ilustración)s?( by| credit| courtesy of)?\\s*[:/]|©|\\(c\\) )|(credit|photo|image|foto|imagen): [^.]{1,80}\\)?$|getty images\\)?$|/ (reuters|ap|afp|getty|efe)\\)?$|^(photo(graph)?|image|picture|illustration|foto|fotografía|imagen|ilustración) (by|de|por) [^.]{1,80}$| on (unsplash|pexels|pixabay)\\.?$", options: .caseInsensitive)
 
     /// After a picture: credit lines become the caption, and a paragraph repeating the caption goes.
     static func captions(_ b: [ContentBlock]) -> [ContentBlock] {

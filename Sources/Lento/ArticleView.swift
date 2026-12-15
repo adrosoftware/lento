@@ -331,14 +331,20 @@ struct ArticleImage: View {
         }
         .task(id: url) {
             image = nil; failed = false
-            if let img = await ReaderImages.shared.load(url) {
-                // A lead taken from the body can be an icon or a badge: the list's picture is better then.
-                if lead, img.size.width * 2 < 300, let fb = fallback, let big = await ReaderImages.shared.load(fb),
-                   big.size.width > img.size.width { image = big; return }
-                image = img; return
+            // Twice: a picture that fails on a slow or dropped connection usually loads a moment later.
+            for attempt in 0..<2 {
+                if attempt > 0 { try? await Task.sleep(for: .seconds(2)) }
+                if Task.isCancelled { return }
+                if let img = await ReaderImages.shared.load(url) {
+                    // A lead taken from the body can be an icon or a badge: the list's picture is better then.
+                    if lead, img.size.width * 2 < 300, let fb = fallback, let big = await ReaderImages.shared.load(fb),
+                       big.size.width > img.size.width { image = big; return }
+                    image = img; return
+                }
+                if let fb = fallback, let img = await ReaderImages.shared.load(fb) { image = img; return }
             }
-            if let fb = fallback, let img = await ReaderImages.shared.load(fb) { image = img; return }
-            failed = true
+            // A load cut short because the picture changed (the text arrived) isn't a failure.
+            if !Task.isCancelled { failed = true }
         }
     }
 }
