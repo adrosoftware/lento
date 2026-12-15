@@ -308,6 +308,8 @@ struct AISettings: View {
     @State var testing = false
     @State var testResult: String?
     @State var testOK = false
+    /// The local Ollama server, checked when the AI settings open.
+    @State var ollama: Ollama.Status?
 
     var body: some View {
         @Bindable var model = model
@@ -323,16 +325,21 @@ struct AISettings: View {
                         key = kind.flatMap { AIKeychain.load($0) } ?? ""
                         model.refreshAIReady()
                         testResult = nil
+                        if kind == .ollama { Task { await detectOllama() } }
                     })) {
                         Text("None").tag(AIProviderKind?.none)
                         ForEach(AIProviderKind.allCases) { Text($0.label).tag(AIProviderKind?.some($0)) }
                     }.labelsHidden().frame(width: 220)
                 }
-                if let c = config {
+                if let c = config, c.kind == .ollama {
+                    ollamaModelRow(c)
+                } else if let c = config {
                     SettingsRow(label: "Model", hint: "Any model id your provider accepts.") {
                         TextField(c.kind.suggestedModel, text: Binding(get: { c.model }, set: { model.prefs.aiConfig?.model = $0 }))
                             .textFieldStyle(.roundedBorder).frame(width: 240)
                     }
+                }
+                if let c = config {
                     if c.kind.editableBaseURL {
                         SettingsRow(label: "Base URL", hint: "OpenAI-compatible endpoint, e.g. http://localhost:11434/v1") {
                             TextField("https://…/v1", text: Binding(get: { c.baseURL }, set: { model.prefs.aiConfig?.baseURL = $0 }))
@@ -348,7 +355,7 @@ struct AISettings: View {
                                 .onChange(of: key) { _, _ in testResult = nil }
                         }
                     }
-                    SettingsRow(label: "Connection", hint: testResult) {
+                    SettingsRow(label: "Connection", hint: testing ? (c.kind == .ollama ? "Working… a local model can take a minute the first time." : "Working…") : testResult) {
                         HStack {
                             if testing { ProgressView().controlSize(.small) }
                             PillButton(title: "Test connection") { Task { await test(c) } }
@@ -383,7 +390,47 @@ struct AISettings: View {
                 }
             }
         }
-        .onAppear { if let k = config?.kind { key = AIKeychain.load(k) ?? "" } }
+        .onAppear {
+            if let k = config?.kind { key = AIKeychain.load(k) ?? "" }
+            if config?.kind == .ollama { Task { await detectOllama() } }
+        }
+    }
+
+    /// Ollama's installed models in a menu, or what to do when there are none.
+    @ViewBuilder func ollamaModelRow(_ c: AIConfig) -> some View {
+        switch ollama {
+        case .models(let names):
+            SettingsRow(label: "Model", hint: "Models installed in Ollama on this Mac.") {
+                HStack {
+                    Picker("", selection: Binding(get: { c.model }, set: { model.prefs.aiConfig?.model = $0; testResult = nil })) {
+                        ForEach(names.contains(c.model) ? names : [c.model] + names, id: \.self) { Text($0).tag($0) }
+                    }.labelsHidden().frame(width: 200)
+                    Button { Task { await detectOllama() } } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless).help("Look again")
+                }
+            }
+        case .noModels:
+            SettingsRow(label: "Model", hint: "Ollama has no models yet. In Terminal, run: ollama pull llama3.2, then look again.") {
+                PillButton(title: "Look Again") { Task { await detectOllama() } }
+            }
+        case .notRunning:
+            SettingsRow(label: "Model", hint: "Ollama isn't running. Open the Ollama app, then look again. (Get it at ollama.com.)") {
+                PillButton(title: "Look Again") { Task { await detectOllama() } }
+            }
+        case nil:
+            SettingsRow(label: "Model", hint: "Looking for Ollama…") { ProgressView().controlSize(.small) }
+        }
+    }
+
+    func detectOllama() async {
+        let base = model.prefs.aiConfig?.baseURL ?? AIProviderKind.ollama.defaultBaseURL
+        let s = await Ollama.status(baseURL: base)
+        ollama = s
+        // Use an installed model when the one set isn't there (the default may not be installed).
+        if case .models(let names) = s, let cur = model.prefs.aiConfig?.model, !names.contains(cur), let first = names.first {
+            model.prefs.aiConfig?.model = first
+            model.refreshAIReady()
+        }
     }
 
     func saveKey(_ kind: AIProviderKind) {
@@ -399,7 +446,7 @@ struct AISettings: View {
             let p = try AIFactory.provider(c, key: AIKeychain.load(c.kind))
             let r = try await p.chat(system: "Reply with the single word: ok", messages: [AIMessage(.user, "ping")], maxTokens: 16)
             testOK = true
-            testResult = "Connected to \(r.model)."
+            testResult = c.kind == .ollama ? "Connected: \(r.model) answered." : "Connected to \(r.model)."
         } catch let e as AIError {
             testOK = false; testResult = e.description
         } catch {

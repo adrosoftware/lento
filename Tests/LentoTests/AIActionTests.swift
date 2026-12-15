@@ -51,6 +51,30 @@ import Testing
         #expect(r.count == 3)
     }
 
+    /// Small local models (qwen3:4b) often drop the bars.
+    @Test func parsesAnswersWithoutBars() {
+        let text = """
+        1. 70 Poetic theme
+        2: 15 - Rarely opened feed
+        **3** – 88 – Matches your design reading
+        """
+        let r = AIPriority.parse(text, candidates: cands)
+        #expect(r[10] == AIPriority.Rank(score: 70, reason: "Poetic theme"))
+        #expect(r[20] == AIPriority.Rank(score: 15, reason: "Rarely opened feed"))
+        #expect(r[30] == AIPriority.Rank(score: 88, reason: "Matches your design reading"))
+    }
+
+    @Test func ollamaModelListSkipsEmbeddingModels() {
+        let json: [String: Any] = ["models": [
+            ["name": "qwen3:4b", "capabilities": ["completion", "thinking"]],
+            ["name": "nomic-embed-text:latest", "capabilities": ["embedding"]],
+            ["name": "llama3.2:latest", "details": ["family": "llama"]],
+        ]]
+        #expect(Ollama.names(json) == ["llama3.2:latest", "qwen3:4b"])
+        #expect(Ollama.root("http://localhost:11434/v1/")?.absoluteString == "http://localhost:11434")
+        #expect(Ollama.explain(.network("refused"), model: "x").description == "Ollama isn't running. Open the Ollama app, then try again.")
+    }
+
     @Test func promptListsOnlyTitlesFeedsAndCounts() {
         let p = AIPriority.prompt(interests: [.init(feed: "Swift Blog", opened: 40, readRate: 0.5)],
                                   recentReads: ["Actors explained"], candidates: cands)

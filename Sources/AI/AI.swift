@@ -33,6 +33,8 @@ public enum AIError: Error, CustomStringConvertible, Sendable {
     case network(String)
     case badResponse
     case outOfRoom
+    /// A plain-language explanation, shown as is.
+    case plain(String)
 
     public var description: String {
         switch self {
@@ -47,6 +49,7 @@ public enum AIError: Error, CustomStringConvertible, Sendable {
         case .network(let msg): "Couldn't reach the provider: \(msg)"
         case .badResponse: "The provider's answer couldn't be read."
         case .outOfRoom: "The model ran out of room before answering. Try a faster model in Settings › AI."
+        case .plain(let text): text
         }
     }
 }
@@ -166,16 +169,25 @@ public enum AIPriority {
         return s
     }
 
+    /// Without the bars, as small local models often answer: `3. 82 You read most Swift posts`,
+    /// `3: 82 - reason`, `**3** – 82 – reason`.
+    static let looseLine = try! NSRegularExpression(pattern: #"^[\s#*\-]*(\d{1,3})[*\s]*[.):\-–—]?\s*(?:score[:\s]*)?(\d{1,3})\b(?:\s*/\s*100)?[\s.:,\-–—]*(.*)$"#, options: .caseInsensitive)
+
     /// Lines like `3 | 82 | You read most Swift posts`; anything else is skipped.
     public static func parse(_ text: String, candidates: [Candidate]) -> [Int64: Rank] {
         var out: [Int64: Rank] = [:]
-        for line in AIText.clean(text).split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: "|", maxSplits: 2).map { $0.trimmingCharacters(in: .whitespaces) }
-            guard parts.count >= 2 else { continue }
+        for raw in AIText.clean(text).split(whereSeparator: \.isNewline) {
+            let line = String(raw)
+            var parts = line.split(separator: "|", maxSplits: 2).map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.count < 2 {
+                let ns = line as NSString
+                guard let m = looseLine.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { continue }
+                parts = (1...3).map { ns.substring(with: m.range(at: $0)).trimmingCharacters(in: .whitespaces) }
+            }
             let num = Int(parts[0].trimmingCharacters(in: CharacterSet(charactersIn: "#.-* ")))
             let score = Int(parts[1].drop(while: { !$0.isNumber }).prefix(while: \.isNumber).prefix(3))
             guard let n = num, let sc = score, n >= 1, n <= candidates.count else { continue }
-            var reason = parts.count > 2 ? parts[2].trimmingCharacters(in: CharacterSet(charactersIn: "\"'.")) : ""
+            var reason = parts.count > 2 ? parts[2].trimmingCharacters(in: CharacterSet(charactersIn: "\"'.* ")) : ""
             if reason.split(separator: " ").count > 8 { reason = reason.split(separator: " ").prefix(8).joined(separator: " ") }
             out[candidates[n - 1].id] = Rank(score: min(max(sc, 0), 100), reason: reason)
         }
@@ -409,9 +421,17 @@ public struct OpenAICompatibleProvider: AIProvider {
         let url = URL(string: config.baseURL)!.appendingPathComponent("chat/completions")
         var msgs: [[String: Any]] = [["role": "system", "content": system]]
         msgs += messages.map { ["role": $0.role.rawValue, "content": $0.text] }
-        let json = try await HTTP.postJSON(url, headers: headers, body: [
-            "model": config.model, "messages": msgs, "max_tokens": maxTokens,
-        ])
+        // Local thinking models (qwen3, deepseek-r1…) reason before answering, and Ollama counts
+        // that against max_tokens: leave room for it, or the answer comes back empty.
+        let budget = config.kind == .ollama ? maxTokens + 4096 : maxTokens
+        let json: [String: Any]
+        do {
+            json = try await HTTP.postJSON(url, headers: headers, body: [
+                "model": config.model, "messages": msgs, "max_tokens": budget,
+            ])
+        } catch let e as AIError where config.kind == .ollama {
+            throw Ollama.explain(e, model: config.model)
+        }
         let choice = (json["choices"] as? [[String: Any]])?.first
         guard let text = (choice?["message"] as? [String: Any])?["content"] as? String, !AIText.clean(text).isEmpty else {
             throw choice?["finish_reason"] as? String == "length" ? AIError.outOfRoom : AIError.badResponse
@@ -427,6 +447,58 @@ public struct OpenAICompatibleProvider: AIProvider {
         let json = try await HTTP.postJSON(url, headers: headers, body: ["model": config.model, "input": texts])
         let data = json["data"] as? [[String: Any]] ?? []
         return data.compactMap { ($0["embedding"] as? [Double])?.map(Float.init) }
+    }
+}
+
+/// The local Ollama server: is it running, and which models does it have.
+public enum Ollama {
+    public enum Status: Equatable, Sendable {
+        case notRunning
+        case noModels
+        case models([String])
+    }
+
+    /// The server's root (the base URL without its OpenAI-compatible `/v1`).
+    static func root(_ baseURL: String) -> URL? {
+        var s = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") { s.removeLast() }
+        if s.hasSuffix("/v1") { s.removeLast(3) }
+        return URL(string: s.isEmpty ? "http://localhost:11434" : s)
+    }
+
+    public static func status(baseURL: String) async -> Status {
+        guard let root = root(baseURL) else { return .notRunning }
+        var req = URLRequest(url: root.appendingPathComponent("api/tags"), timeoutInterval: 5)
+        req.httpMethod = "GET"
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .notRunning }
+        return names(json).isEmpty ? .noModels : .models(names(json))
+    }
+
+    /// Installed model names, chat models first (embedding-only models can't answer).
+    static func names(_ json: [String: Any]) -> [String] {
+        let models = json["models"] as? [[String: Any]] ?? []
+        let named = models.compactMap { m -> (String, Bool)? in
+            guard let n = m["name"] as? String ?? m["model"] as? String else { return nil }
+            let caps = m["capabilities"] as? [String]
+            let family = ((m["details"] as? [String: Any])?["family"] as? String ?? "").lowercased()
+            let embedOnly = caps.map { !$0.contains("completion") } ?? (family.contains("bert") || n.contains("embed"))
+            return (n, embedOnly)
+        }
+        return named.filter { !$0.1 }.map(\.0).sorted()
+    }
+
+    /// Plain-language versions of the errors a local server gives.
+    static func explain(_ e: AIError, model: String) -> AIError {
+        switch e {
+        case .network:
+            return .plain("Ollama isn't running. Open the Ollama app, then try again.")
+        case .http(404, let msg) where msg.lowercased().contains("not found"):
+            return .plain("The model “\(model)” isn't installed in Ollama. Pick an installed one in Settings › AI, or run: ollama pull \(model).")
+        default:
+            return e
+        }
     }
 }
 

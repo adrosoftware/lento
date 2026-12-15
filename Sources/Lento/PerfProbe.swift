@@ -5,6 +5,7 @@
 #if DEBUG || LENTO_DEV
 import SwiftUI
 import ReaderCore
+import AI
 
 /// make dev / debug only: `-LentoPerf YES` runs a fixed script (toggle the sidebar, switch feeds,
 /// open articles, a simulated refresh) and prints how long the main thread took for each step,
@@ -96,6 +97,51 @@ enum PerfProbe {
         report("unread count update", badge)
         let s = HangWatchdog.shared.summary
         print(String(format: "LISTEN worst main-thread stall %.0f ms, stalls over threshold: %d", s.worst, s.count))
+        exit(0)
+    }
+
+    /// `-LentoImageAudit YES`: for every article with a list picture, checks that the reader can
+    /// show a lead picture (from the body or the list's), and prints the ones it can't. Then quits.
+    static func imageAudit(_ model: AppModel) async {
+        try? await Task.sleep(for: .seconds(3))
+        model.selection = .window(.year); model.scope = .all
+        await settle()
+        var checked = 0, bad = 0, inlineBad = 0
+        for s in model.articles.prefix(300) {
+            model.selectedArticleID = s.id
+            for _ in 0..<40 { if let c = model.current, model.readyBlocks(for: c) != nil { break }; try? await Task.sleep(for: .milliseconds(50)) }
+            guard let a = model.current, let b = model.readyBlocks(for: a) else { continue }
+            let images = b.compactMap { if case .image(let u, _, let fb) = $0 { (u, fb) } else { nil } }
+            for (u, fb) in images {
+                var ok = false
+                if let url = URL(string: u), await ReaderImages.shared.load(url) != nil { ok = true }
+                if !ok, let fb, let url = URL(string: fb), await ReaderImages.shared.load(url) != nil { ok = true }
+                if !ok { inlineBad += 1; print("IMG inline fails: \(a.title.prefix(50)) | \(u)") }
+            }
+            guard let list = s.imageURL else { continue }
+            checked += 1
+            var lead: String?
+            if case .image(let u, _, _)? = b.first { lead = u } else { lead = a.imageURL }
+            var ok = false
+            if let l = lead, let url = URL(string: l), await ReaderImages.shared.load(url) != nil { ok = true }
+            if !ok, let f = a.imageURL, let url = URL(string: f), await ReaderImages.shared.load(url) != nil { ok = true }
+            if !ok { bad += 1; print("IMG no lead: \(a.title.prefix(50)) | list \(list) | lead \(lead ?? "nil") | current.imageURL \(a.imageURL ?? "nil")") }
+        }
+        print("IMG checked \(checked) with list pictures, \(bad) without a reader lead, \(inlineBad) inline failures")
+        exit(0)
+    }
+
+    /// `-LentoAIProbe YES`: checks the local Ollama server and asks the set model one question,
+    /// from inside the app (and its sandbox), printing what happens. Then quits.
+    static func aiProbe(_ model: AppModel) async {
+        let base = model.prefs.aiConfig?.baseURL ?? AIProviderKind.ollama.defaultBaseURL
+        print("AIPROBE status: \(await Ollama.status(baseURL: base))")
+        do {
+            let r = try await model.aiProvider().chat(system: "Reply with the single word: ok", messages: [AIMessage(.user, "ping")], maxTokens: 16)
+            print("AIPROBE answer from \(r.model): \(r.text)")
+        } catch {
+            print("AIPROBE error: \((error as? AIError)?.description ?? "\(error)")")
+        }
         exit(0)
     }
 
