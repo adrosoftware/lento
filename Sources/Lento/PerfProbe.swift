@@ -145,6 +145,58 @@ enum PerfProbe {
         exit(0)
     }
 
+    /// `-LentoAIEndToEnd YES`: key points, Describe a Smart Feed, Priority and Today so far with the
+    /// set provider, each timed, then quits.
+    static func aiEndToEnd(_ model: AppModel) async {
+        try? await Task.sleep(for: .seconds(2))
+        func line(_ s: String) { print("E2E " + s); fflush(stdout) }
+        line("provider \(model.prefs.aiConfig?.kind.label ?? "none"), ready \(model.aiReady), apple \(AppleAI.status.plain)")
+        model.selection = .window(.year)
+        await settle()
+        // Key points on the longest article in the list.
+        let longest = model.articles.prefix(60).compactMap { model.store.article($0.id) }.max { $0.content.count < $1.content.count }
+        if let a = longest {
+            model.selectedArticleID = a.id
+            await settle()
+            let t0 = Date()
+            await model.summarize(regenerate: true)
+            line(String(format: "key points (%d chars of text): %.1f s · %@", model.summaryPayload(a).count, Date().timeIntervalSince(t0),
+                        model.summaryError ?? (model.summary[a.id] ?? "").replacingOccurrences(of: "\n", with: " / ")))
+        }
+        var t0 = Date()
+        let sentences = ["Articles about AI but not Air", "Poems about death or the night, but not anything with the word garden",
+                         "Swift posts from this week", "Unread articles from Raven Shelf", "Long reads over 10 minutes",
+                         "Anything mentioning Apple or macOS", "Starred articles about writing", "Posts with podcasts or audio",
+                         "Titles that start with How", "Articles by Adro in the last 30 days"]
+        var ok = 0
+        for q in sentences {
+            let t1 = Date()
+            switch await model.draftSmartRule(q) {
+            case .draft(let d):
+                ok += 1
+                let conds = d.rule.root.items.compactMap { item -> String? in
+                    if case .condition(let c) = item { return "\(c.field.rawValue) \(c.op.rawValue) \(c.text)\(c.matchCase ? " Aa" : "")" }
+                    return nil
+                }
+                line(String(format: "smart ok %.1f s · %@ → %@: %@", Date().timeIntervalSince(t1), q, d.name, conds.joined(separator: "; ")))
+            case .failed(let e): line(String(format: "smart FAIL %.1f s · %@ → %@", Date().timeIntervalSince(t1), q, e))
+            }
+        }
+        line(String(format: "smart feed: %d of %d in %.1f s", ok, sentences.count, Date().timeIntervalSince(t0)))
+        t0 = Date()
+        model.prefs.sortPriority = true
+        await model.rankUnranked()
+        if let t = model.toast { line("toast: \(t.text)") }
+        line(String(format: "priority: %.1f s · %d ranked · %@", Date().timeIntervalSince(t0), model.priority.count,
+                    model.priority.values.prefix(3).map { "\($0.score) \($0.reason)" }.joined(separator: " | ")))
+        t0 = Date()
+        await model.updateBrief(force: true)
+        line(String(format: "brief: %.1f s · %d articles · %@", Date().timeIntervalSince(t0), model.brief?.seen.count ?? 0,
+                    model.briefError ?? (model.brief?.headline ?? "none")))
+        for th in model.brief?.themes ?? [] { line("  theme: \(th.title) | \(th.text) \(th.articleIDs)") }
+        exit(0)
+    }
+
     static func run(_ model: AppModel) async {
         try? await Task.sleep(for: .seconds(4))
         var ms: [Double] = []

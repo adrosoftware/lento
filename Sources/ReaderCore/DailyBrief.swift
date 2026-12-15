@@ -78,6 +78,9 @@ public enum DailyBrief {
     /// Most articles sent in one update, and how much of each.
     public static let maxItems = 40
     public static let previewCharacters = 240
+    /// For models that read little at once (Apple's on-device model).
+    public static let smallMaxItems = 12
+    public static let smallPreviewCharacters = 120
 
     /// The local day key for a date.
     public static func day(_ date: Date, calendar: Calendar = .current) -> String {
@@ -97,13 +100,13 @@ public enum DailyBrief {
     }
 
     /// The articles for the next update: today's, not already in the brief, oldest dropped past the cap.
-    public static func pick(_ items: [Item], brief: Brief?, now: Date, calendar: Calendar = .current) -> [Item] {
+    public static func pick(_ items: [Item], brief: Brief?, now: Date, limit: Int = maxItems, calendar: Calendar = .current) -> [Item] {
         let today = day(now, calendar: calendar)
         let seen = Set(brief?.day == today ? brief?.seen ?? [] : [])
         let start = calendar.startOfDay(for: now)
         let fresh = items.filter { $0.received >= start && $0.received <= now && !seen.contains($0.id) }
             .sorted { $0.received > $1.received }
-        return Array(fresh.prefix(maxItems))
+        return Array(fresh.prefix(limit))
     }
 
     // MARK: Prompt
@@ -128,7 +131,7 @@ public enum DailyBrief {
         """
 
     /// The request: the brief as it stands, then the new articles, each with its number (its id).
-    public static func prompt(brief: Brief?, items: [Item], now: Date) -> String {
+    public static func prompt(brief: Brief?, items: [Item], now: Date, previewCharacters: Int = previewCharacters) -> String {
         var out = ""
         if let brief, !brief.isEmpty {
             out += "The brief so far:\nHEADLINE: \(brief.headline)\n"

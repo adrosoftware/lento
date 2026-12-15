@@ -266,6 +266,7 @@ enum ScreenshotSupport {
         if UserDefaults.standard.bool(forKey: "LentoStressListen") { Task { await PerfProbe.stressListen(model) } }
         if UserDefaults.standard.bool(forKey: "LentoImageAudit") { Task { await PerfProbe.imageAudit(model) } }
         if UserDefaults.standard.bool(forKey: "LentoAIProbe") { Task { await PerfProbe.aiProbe(model) } }
+        if UserDefaults.standard.bool(forKey: "LentoAIEndToEnd") { Task { await PerfProbe.aiEndToEnd(model) } }
         #endif
         if UserDefaults.standard.bool(forKey: "LentoShowLoading") {
             Task { try? await Task.sleep(for: .seconds(2)); model.feeds.forEach { model.activity($0.id).loading = true } }

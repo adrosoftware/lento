@@ -19,6 +19,9 @@ public struct AIResult: Sendable {
     public var inputTokens: Int
     public var outputTokens: Int
     public var model: String
+    public init(text: String, inputTokens: Int, outputTokens: Int, model: String) {
+        self.text = text; self.inputTokens = inputTokens; self.outputTokens = outputTokens; self.model = model
+    }
 }
 
 public enum AIError: Error, CustomStringConvertible, Sendable {
@@ -33,6 +36,8 @@ public enum AIError: Error, CustomStringConvertible, Sendable {
     case network(String)
     case badResponse
     case outOfRoom
+    /// The request is more than the model can read at once (Apple's on-device model).
+    case tooLong
     /// A plain-language explanation, shown as is.
     case plain(String)
 
@@ -49,6 +54,7 @@ public enum AIError: Error, CustomStringConvertible, Sendable {
         case .network(let msg): "Couldn't reach the provider: \(msg)"
         case .badResponse: "The provider's answer couldn't be read."
         case .outOfRoom: "The model ran out of room before answering. Try a faster model in Settings › AI."
+        case .tooLong: "That's more than this model can read at once."
         case .plain(let text): text
         }
     }
@@ -62,6 +68,22 @@ public protocol AIProvider: Sendable {
     func embed(_ texts: [String]) async throws -> [[Float]]
     func summarize(title: String, text: String) async throws -> AIResult
     func classify(text: String, labels: [String]) async throws -> AIResult
+    /// A structured answer, for providers that can be held to a shape (Apple's on-device model):
+    /// the same text the plain answer would carry, but always well formed. Nil: not supported.
+    func guided(_ shape: AIShape, system: String, prompt: String) async throws -> AIResult?
+}
+
+/// The answers some providers can give in a fixed shape.
+public enum AIShape: Sendable {
+    /// Priority: `number | score | reason` lines.
+    case priority
+    /// Describe a Smart Feed: the JSON SmartRuleDraft reads. Guided models get their own, shorter
+    /// instructions (the names they may use), since the shape replaces the JSON description.
+    case smartRule(guidedSystem: String, names: [String])
+    /// Key points: `- ` lines.
+    case keyPoints
+    /// Today so far: the HEADLINE / THEME / NEW lines DailyBrief reads.
+    case brief
 }
 
 public enum AIPrompts {
@@ -99,10 +121,18 @@ public enum AIPrompts {
 }
 
 extension AIProvider {
+    public func guided(_ shape: AIShape, system: String, prompt: String) async throws -> AIResult? { nil }
+
+    /// The structured answer when the provider has one, else the plain answer.
+    public func answer(_ shape: AIShape, system: String, prompt: String, maxTokens: Int) async throws -> AIResult {
+        if let r = try await guided(shape, system: system, prompt: prompt) { return r }
+        return try await chat(system: system, messages: [AIMessage(.user, prompt)], maxTokens: maxTokens)
+    }
+
     public func summarize(title: String, text: String) async throws -> AIResult {
-        try await chat(system: AIPrompts.summarySystem,
-                       messages: [AIMessage(.user, AIPrompts.summaryUser(title: title, text: AIPrompts.clip(text)))],
-                       maxTokens: 4096)   // room for models that think before they answer
+        try await answer(.keyPoints, system: AIPrompts.summarySystem,
+                         prompt: AIPrompts.summaryUser(title: title, text: AIPrompts.clip(text)),
+                         maxTokens: 4096)   // room for models that think before they answer
     }
 
     public func classify(text: String, labels: [String]) async throws -> AIResult {
@@ -198,11 +228,18 @@ public enum AIPriority {
 // MARK: Configuration
 
 public enum AIProviderKind: String, Codable, CaseIterable, Sendable, Identifiable {
-    case anthropic, openai, google, openrouter, ollama, custom
+    case apple, anthropic, openai, google, openrouter, ollama, custom
     public var id: String { rawValue }
+
+    /// The kinds this Mac can use: Apple Intelligence only on macOS 26 or later.
+    public static var offered: [AIProviderKind] { allCases.filter { $0 != .apple || AppleAI.supported } }
+
+    /// Reads only a few thousand tokens at once: features send less per request.
+    public var smallContext: Bool { self == .apple }
 
     public var label: String {
         switch self {
+        case .apple: "Apple Intelligence (on this Mac)"
         case .anthropic: "Anthropic"
         case .openai: "OpenAI"
         case .google: "Google"
@@ -214,6 +251,7 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable, Identifiabl
 
     public var defaultBaseURL: String {
         switch self {
+        case .apple: "apple:on-device"
         case .anthropic: "https://api.anthropic.com"
         case .openai: "https://api.openai.com/v1"
         case .google: "https://generativelanguage.googleapis.com/v1beta"
@@ -226,6 +264,7 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable, Identifiabl
     /// A starting value for the model field; the user can type any model id.
     public var suggestedModel: String {
         switch self {
+        case .apple: "Apple on-device model"
         case .anthropic: "claude-opus-5-5"
         case .openai: "gpt-4.1-mini"
         case .google: "gemini-2.5-flash"
@@ -235,7 +274,7 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable, Identifiabl
         }
     }
 
-    public var needsKey: Bool { self != .ollama }
+    public var needsKey: Bool { self != .ollama && self != .apple }
     public var editableBaseURL: Bool { self == .custom || self == .ollama }
 }
 
@@ -255,6 +294,7 @@ public enum AIFactory {
         if config.kind.needsKey && (key ?? "").isEmpty { throw AIError.missingKey }
         if config.baseURL.isEmpty || URL(string: config.baseURL) == nil { throw AIError.notConfigured }
         switch config.kind {
+        case .apple: return try AppleAI.provider(config)
         case .anthropic: return AnthropicProvider(config: config, key: key ?? "")
         case .google: return GoogleProvider(config: config, key: key ?? "")
         case .openai, .openrouter, .ollama, .custom: return OpenAICompatibleProvider(config: config, key: key)

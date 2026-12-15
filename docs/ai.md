@@ -26,6 +26,33 @@ OpenAI-compatible service with its own address. Pick a model or keep the suggest
   of Lento's (there isn't one).
 - **A monthly limit** (300 requests by default, 0 for none) keeps a mistake from running up a bill.
 - **Ollama** keeps everything on your machine: no key, no account, nothing leaves your network.
+- **Apple Intelligence** (macOS 26 or later, on Macs that support it) runs Apple's on-device model:
+  no key, no account, no cost, works offline, and nothing leaves your Mac. Settings › AI suggests it
+  when it's ready, and says plainly when it isn't (turned off in System Settings › Apple Intelligence
+  & Siri, still downloading, or a Mac that can't run it). On macOS 15 it isn't offered.
+
+### Apple Intelligence's small model
+
+The on-device model reads about 4,000 tokens at a time, so Lento sends it less per request:
+
+- **Key points** for a long article are made in up to four parts, then combined.
+- **Priority** ranks 12 articles per request instead of 15.
+- **Today so far** sends up to 12 new articles per update (instead of 40), with shorter first lines;
+  if they still don't fit, it sends fewer and leaves the rest for the next update.
+
+Lento asks it for structured answers (Apple's guided generation) rather than free text, so every
+answer can be read: the model fills in a fixed shape for key points, Priority scores, Today so far
+and Describe a Smart Feed. For Smart Feeds it fills in plain parts (topic words, words to leave out,
+feeds, time, reading time, unread, starred) and Lento keeps only what your sentence actually says,
+since a small model tends to fill in more than it was asked.
+
+It's fast. On this Mac, over several runs: key points about 5 to 8 seconds, Describe a Smart Feed
+about 2 seconds (every one of 20 tries gave a rule, and 19 of them matched the sentence exactly),
+ranking about 115 articles about 40 seconds, and a Today so far update of 15 articles about 4
+seconds. With qwen3:4b on Ollama: about 2½ minutes for a brief, 100 seconds per 15 articles for
+Priority. Apple's model turns down some content, such as song lyrics and poems; when it does, Lento
+says so and nothing changes. Larger hosted models write better key points for long articles.
+
 ## What is sent
 
 Before the first request, Lento shows you what it is about to send.

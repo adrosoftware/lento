@@ -322,7 +322,8 @@ struct AISettings: View {
                 .font(t.font(Tok.Typo.body)).foregroundStyle(t.p.textMuted).padding(.bottom, Tok.Space.s5)
                 .fixedSize(horizontal: false, vertical: true)
             SettingsGroup(title: "Provider") {
-                SettingsRow(label: "Provider") {
+                SettingsRow(label: "Provider", hint: config == nil && AppleAI.status == .ready
+                            ? "Suggested: Apple Intelligence runs on this Mac. No key, no cost, nothing leaves your Mac." : nil) {
                     Picker("", selection: Binding(get: { config?.kind }, set: { kind in
                         model.prefs.aiConfig = kind.map { AIConfig(kind: $0) }
                         key = kind.flatMap { AIKeychain.load($0) } ?? ""
@@ -331,10 +332,23 @@ struct AISettings: View {
                         if kind == .ollama { Task { await detectOllama() } }
                     })) {
                         Text("None").tag(AIProviderKind?.none)
-                        ForEach(AIProviderKind.allCases) { Text($0.label).tag(AIProviderKind?.some($0)) }
+                        ForEach(AIProviderKind.offered) { Text($0.label).tag(AIProviderKind?.some($0)) }
                     }.labelsHidden().frame(width: 220)
                 }
-                if let c = config, c.kind == .ollama {
+                if let c = config, c.kind == .apple {
+                    let status = AppleAI.status
+                    SettingsRow(label: "Status", hint: status == .ready
+                                ? "A small model: Lento sends it less at a time (long articles in parts, fewer articles per brief update). Larger hosted models write better key points for long articles."
+                                : nil) {
+                        HStack(spacing: Tok.Space.s2) {
+                            Text(status.plain).font(t.font(Tok.Typo.small)).foregroundStyle(status == .ready ? t.p.textMuted : .orange)
+                                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 260, alignment: .trailing)
+                            if status == .turnedOff {
+                                PillButton(title: "Open Settings") { NSWorkspace.shared.open(AppleAI.settingsURL) }
+                            }
+                        }
+                    }
+                } else if let c = config, c.kind == .ollama {
                     ollamaModelRow(c)
                 } else if let c = config {
                     SettingsRow(label: "Model", hint: "Any model id your provider accepts.") {

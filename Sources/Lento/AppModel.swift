@@ -210,6 +210,12 @@ final class AppModel {
             toast = Toast(text: "Couldn't open the library: \(error)")
         }
         try? store.purgeRemoved()
+        #if DEBUG || LENTO_DEV
+        if UserDefaults.standard.bool(forKey: "LentoAIApple") {
+            prefs.aiConfig = AIConfig(kind: .apple)
+            prefs.aiSummaryConsent = true; prefs.aiPriorityConsent = true; prefs.aiBriefConsent = true
+        }
+        #endif
         if let m = Launch.ollamaModel {
             prefs.aiConfig = AIConfig(kind: .ollama, model: m)
             prefs.aiSummaryConsent = true; prefs.aiPriorityConsent = true; prefs.aiBriefConsent = true
@@ -1280,7 +1286,7 @@ final class AppModel {
     /// Read the Keychain once (not on every redraw); call after the provider or its key changes.
     func refreshAIReady() {
         guard let c = prefs.aiConfig else { aiReady = false; return }
-        aiReady = !c.kind.needsKey || !(AIKeychain.load(c.kind) ?? "").isEmpty
+        aiReady = c.kind == .apple ? AppleAI.status == .ready : (!c.kind.needsKey || !(AIKeychain.load(c.kind) ?? "").isEmpty)
         if !aiReady { priority = [:] }
     }
 
@@ -1318,7 +1324,12 @@ final class AppModel {
                                          collections: collections.map { ($0.id, $0.name) },
                                          tags: tags.map { ($0.id, $0.name) })
         do {
-            let r = try await aiProvider().chat(system: SmartRuleDraft.system(names), messages: [AIMessage(.user, sentence)], maxTokens: 8192)
+            let p = try aiProvider()
+            var r = try await p.answer(.smartRule(guidedSystem: SmartRuleDraft.guidedSystem(names), names: names.all), system: SmartRuleDraft.system(names), prompt: sentence, maxTokens: 8192)
+            // Small models miss now and then: one more try.
+            if SmartRuleDraft.parse(r.text, names: names) == nil, p.config.kind.smallContext {
+                r = try await p.answer(.smartRule(guidedSystem: SmartRuleDraft.guidedSystem(names), names: names.all), system: SmartRuleDraft.system(names), prompt: sentence, maxTokens: 8192)
+            }
             try? store.aiRecordUsage(input: r.inputTokens, output: r.outputTokens)
             guard let d = SmartRuleDraft.parse(r.text, names: names) else {
                 return .failed("Couldn't turn that into a rule. Try naming words, feeds or tags to match.")
@@ -1360,17 +1371,18 @@ final class AppModel {
             .sorted { $0.openedTotal > $1.openedTotal }
             .map { AIPriority.Interest(feed: $0.title, opened: $0.openedTotal, readRate: $0.readRate) }
         let recent = store.recentlyReadTitles()
-        for start in stride(from: 0, to: todo.count, by: 15) {
+        let size = prefs.aiConfig?.kind.smallContext == true ? 12 : 15
+        for start in stride(from: 0, to: todo.count, by: size) {
             guard usingPriority else { return }
             guard prefs.aiLimit.allows(used: store.aiUsage().requests) else { show(AIError.usageLimitReached.description); return }
-            let batch = Array(todo)[start..<min(start + 15, todo.count)]
+            let batch = Array(todo)[start..<min(start + size, todo.count)]
             let cands = batch.map { AIPriority.Candidate(id: $0.id, title: $0.title.isEmpty ? $0.preview : $0.title, feed: $0.feedTitle) }
             cands.forEach { rankTried.insert($0.id) }
             do {
                 let p = try aiProvider()
-                let r = try await p.chat(system: AIPriority.system,
-                                         messages: [AIMessage(.user, AIPriority.prompt(interests: interests, recentReads: recent, candidates: cands))],
-                                         maxTokens: 8192)   // a ceiling: local models think at length first
+                let r = try await p.answer(.priority, system: AIPriority.system,
+                                           prompt: AIPriority.prompt(interests: interests, recentReads: recent, candidates: cands),
+                                           maxTokens: 8192)   // a ceiling: local models think at length first
                 try? store.aiRecordUsage(input: r.inputTokens, output: r.outputTokens)
                 for (id, rank) in AIPriority.parse(r.text, candidates: cands) {
                     priority[id] = rank
@@ -1381,6 +1393,8 @@ final class AppModel {
                 let sel = selectedArticleID
                 sortByPriority()
                 selectedArticleID = sel
+            } catch AIError.refused {
+                continue   // the model turned this group down: it stays by date, the rest go on
             } catch {
                 show("Priority sort: \((error as? AIError)?.description ?? error.localizedDescription)")
                 return
@@ -1484,7 +1498,9 @@ final class AppModel {
         guard force || prefs.aiBriefConsent else { return }
         if !force, briefDismissedDay == DailyBrief.day(now) { return }
         if !force, ProcessInfo.processInfo.isLowPowerModeEnabled { return }
-        let items = DailyBrief.pick(briefCandidates(now: now), brief: brief, now: now)
+        let small = prefs.aiConfig?.kind.smallContext == true
+        let items = DailyBrief.pick(briefCandidates(now: now), brief: brief, now: now,
+                                    limit: small ? DailyBrief.smallMaxItems : DailyBrief.maxItems)
         guard DailyBrief.due(brief: brief, now: now, interval: prefs.aiBriefInterval, newCount: items.count, force: force) else {
             if force && items.isEmpty { briefError = nil }
             return
@@ -1497,15 +1513,28 @@ final class AppModel {
         let started = Date()
         do {
             let p = try aiProvider()
-            let r = try await p.chat(system: DailyBrief.system,
-                                     messages: [AIMessage(.user, DailyBrief.prompt(brief: brief, items: items, now: now))],
-                                     maxTokens: 8192)   // a ceiling: local models think at length first
+            let preview = small ? DailyBrief.smallPreviewCharacters : DailyBrief.previewCharacters
+            // A model that reads little at once gets the new articles in smaller groups when they don't fit.
+            var batch = items, r: AIResult
+            while true {
+                do {
+                    r = try await p.answer(.brief, system: DailyBrief.system,
+                                           prompt: DailyBrief.prompt(brief: brief, items: batch, now: now, previewCharacters: preview),
+                                           maxTokens: 8192)   // a ceiling: local models think at length first
+                    break
+                } catch AIError.tooLong where batch.count > 2 {
+                    batch = Array(batch.prefix(batch.count / 2))
+                }
+            }
+            let items = batch   // the rest goes in the next update
             try? store.aiRecordUsage(input: r.inputTokens, output: r.outputTokens)
             #if DEBUG || LENTO_DEV
             if let path = UserDefaults.standard.string(forKey: "LentoBriefAnswer") { try? r.text.write(toFile: path, atomically: true, encoding: .utf8) }
             #endif
             guard let merged = DailyBrief.merge(r.text, into: brief, items: items, now: now, model: r.model) else {
-                briefError = "The brief couldn't be read from the answer. Try again, or another model in Settings › AI."
+                let declined = ["i apologize", "i cannot", "i can't", "i'm unable", "i am unable", "sorry"].contains { r.text.lowercased().hasPrefix($0) }
+                briefError = declined ? "The model declined to write a brief of these articles. Apple's on-device model turns down some content, such as song lyrics and poems."
+                                      : "The brief couldn't be read from the answer. Try again, or another model in Settings › AI."
                 return
             }
             try? store.saveBrief(merged)
@@ -1554,7 +1583,8 @@ final class AppModel {
         do {
             let provider = try aiProvider()
             let text = summaryPayload(a)
-            let r = try await provider.summarize(title: a.title, text: text)
+            let r = provider.config.kind.smallContext ? try await provider.summarizeInParts( title: a.title, text: text)
+                                                       : try await provider.summarize(title: a.title, text: text)
             try? store.aiRecordUsage(input: r.inputTokens, output: r.outputTokens)
             try? store.aiStore(articleID: a.id, kind: "summary", model: r.model, result: r.text)
             summary[a.id] = r.text

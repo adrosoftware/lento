@@ -6,7 +6,8 @@
   icons), the update feed (DMG version only), and, if you set one up, the AI provider you chose.
 - **Your library stays on your Mac**, in one SQLite file inside Lento's sandboxed container.
 - **AI is opt-in**, with your own provider and key; keys live in the Keychain. See [AI](ai.md) for
-  exactly what each feature sends.
+  exactly what each feature sends. With Apple Intelligence (macOS 26 or later), the model runs on
+  your Mac and nothing is sent anywhere.
 - **Updates**: the DMG version asks GitHub once a day whether there's a new version (which
   sends your IP address, macOS version and Lento's version, like any web request). Turn it off in
   Settings › General › Updates.

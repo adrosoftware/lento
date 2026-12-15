@@ -16,6 +16,8 @@ public enum SmartRuleDraft {
         public init(feeds: [(id: Int64, name: String)], collections: [(id: Int64, name: String)], tags: [(id: Int64, name: String)]) {
             self.feeds = feeds; self.collections = collections; self.tags = tags
         }
+        /// Every name, with its kind: "feed:Hacker News", "collection:Mac", "tag:Later".
+        public var all: [String] { feeds.map { "feed:" + $0.name } + collections.map { "collection:" + $0.name } + tags.map { "tag:" + $0.name } }
     }
 
     public struct Result: Sendable {
@@ -23,6 +25,18 @@ public enum SmartRuleDraft {
         public var rule: SmartRule
         /// Names the model used that match nothing in the library (shown to the reader).
         public var unknown: [String]
+    }
+
+    /// For models held to a fixed shape: the shape says what to fill in, this gives the names.
+    public static func guidedSystem(_ names: Names) -> String {
+        """
+        You turn a reader's description into a filter for their RSS reader. Fill in only what the \
+        reader asks for and leave the rest empty, 0 or false. "About X but not Y" means words X and \
+        without words Y.
+        Feeds: \(names.feeds.map(\.name).prefix(200).joined(separator: "; "))
+        Collections: \(names.collections.map(\.name).joined(separator: "; "))
+        Tags: \(names.tags.map(\.name).joined(separator: "; "))
+        """
     }
 
     public static func system(_ names: Names) -> String {
