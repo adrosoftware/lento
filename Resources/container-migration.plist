@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- On the first sandboxed launch, macOS moves data from earlier unsandboxed builds
+	     (Lector 0.1 and Lento 0.x) into the container; the app then merges Lector into Lento. -->
+	<key>Move</key>
+	<array>
+		<string>${ApplicationSupport}/Lector</string>
+		<string>${ApplicationSupport}/Lento</string>
+		<string>${Library}/Preferences/rocks.adro.lector.plist</string>
+		<string>${Library}/Preferences/rocks.adro.lento.plist</string>
+	</array>
+</dict>
+</plist>

@@ -1,0 +1,253 @@
+{
+  "checked": "2026-12-14",
+  "note": "Starter feeds offered on the second welcome screen. Each topic becomes a collection. postsPerWeek was measured from each feed's item dates; over 40 shows as busy.",
+  "topics": [
+    {
+      "name": "From Adro",
+      "icon": "person.crop.circle",
+      "preselected": true,
+      "feeds": [
+        {
+          "title": "Adro Morelos",
+          "url": "https://adro.rocks/feed.xml",
+          "site": "adro.rocks",
+          "blurb": "Essays and notes from the maker of Lento.",
+          "postsPerWeek": 0.1
+        },
+        {
+          "title": "Adro on Raven Shelf",
+          "url": "https://ravenshelf.com/@adro/feed",
+          "site": "ravenshelf.com",
+          "blurb": "Adro's writing on Raven Shelf.",
+          "postsPerWeek": 0.2
+        }
+      ]
+    },
+    {
+      "name": "Apple",
+      "icon": "applelogo",
+      "feeds": [
+        {
+          "title": "Daring Fireball",
+          "url": "https://daringfireball.net/feeds/main",
+          "site": "daringfireball.net",
+          "blurb": "John Gruber on Apple and technology.",
+          "postsPerWeek": 13.6
+        },
+        {
+          "title": "Six Colors",
+          "url": "https://sixcolors.com/feed/",
+          "site": "sixcolors.com",
+          "blurb": "Jason Snell and Dan Moren on Apple.",
+          "postsPerWeek": 12.9
+        },
+        {
+          "title": "MacStories",
+          "url": "https://www.macstories.net/feed/",
+          "site": "macstories.net",
+          "blurb": "Apps, iOS and Mac, in depth.",
+          "postsPerWeek": 8.4
+        },
+        {
+          "title": "The Eclectic Light Company",
+          "url": "https://eclecticlight.co/feed/",
+          "site": "eclecticlight.co",
+          "blurb": "How macOS really works, by Howard Oakley.",
+          "postsPerWeek": 15.8
+        }
+      ]
+    },
+    {
+      "name": "Tech",
+      "icon": "cpu",
+      "feeds": [
+        {
+          "title": "Ars Technica",
+          "url": "https://feeds.arstechnica.com/arstechnica/index",
+          "site": "arstechnica.com",
+          "blurb": "In-depth tech, science and policy.",
+          "postsPerWeek": 49.7
+        },
+        {
+          "title": "Simon Willison",
+          "url": "https://simonwillison.net/atom/everything/",
+          "site": "simonwillison.net",
+          "blurb": "Notes on the web, data and AI tools.",
+          "postsPerWeek": 24.7
+        },
+        {
+          "title": "MIT Technology Review",
+          "url": "https://www.technologyreview.com/feed/",
+          "site": "technologyreview.com",
+          "blurb": "Emerging technology, explained.",
+          "postsPerWeek": 28.4
+        },
+        {
+          "title": "Hacker News: Best",
+          "url": "https://hnrss.org/best",
+          "site": "news.ycombinator.com",
+          "blurb": "The best-voted Hacker News stories.",
+          "postsPerWeek": 109.9,
+          "kind": "links"
+        }
+      ]
+    },
+    {
+      "name": "Design",
+      "icon": "paintbrush",
+      "feeds": [
+        {
+          "title": "Smashing Magazine",
+          "url": "https://www.smashingmagazine.com/feed/",
+          "site": "smashingmagazine.com",
+          "blurb": "Web design and front-end craft.",
+          "postsPerWeek": 1.7
+        },
+        {
+          "title": "Sidebar",
+          "url": "https://sidebar.io/feed.xml",
+          "site": "sidebar.io",
+          "blurb": "Five design links a day.",
+          "postsPerWeek": 41.8,
+          "kind": "links"
+        },
+        {
+          "title": "Jim Nielsen",
+          "url": "https://blog.jim-nielsen.com/feed.xml",
+          "site": "blog.jim-nielsen.com",
+          "blurb": "Thoughtful notes on building for the web.",
+          "postsPerWeek": 1.9
+        }
+      ]
+    },
+    {
+      "name": "Science",
+      "icon": "atom",
+      "feeds": [
+        {
+          "title": "Quanta Magazine",
+          "url": "https://www.quantamagazine.org/feed/",
+          "site": "quantamagazine.org",
+          "blurb": "Math, physics, biology and computer science.",
+          "postsPerWeek": 3.1
+        },
+        {
+          "title": "Nautilus",
+          "url": "https://nautil.us/feed/",
+          "site": "nautil.us",
+          "blurb": "Science, connected to culture.",
+          "postsPerWeek": 24.4
+        },
+        {
+          "title": "NASA",
+          "url": "https://www.nasa.gov/feed/",
+          "site": "nasa.gov",
+          "blurb": "News from NASA.",
+          "postsPerWeek": 25.2
+        },
+        {
+          "title": "Ars Technica Science",
+          "url": "https://feeds.arstechnica.com/arstechnica/science",
+          "site": "arstechnica.com",
+          "blurb": "Science reporting from Ars Technica.",
+          "postsPerWeek": 7.8
+        }
+      ]
+    },
+    {
+      "name": "News",
+      "icon": "globe",
+      "feeds": [
+        {
+          "title": "BBC News: World",
+          "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+          "site": "bbc.co.uk",
+          "blurb": "World news from the BBC.",
+          "postsPerWeek": 68.9
+        },
+        {
+          "title": "NPR News",
+          "url": "https://feeds.npr.org/1001/rss.xml",
+          "site": "npr.org",
+          "blurb": "Top stories from NPR.",
+          "postsPerWeek": 113.2
+        },
+        {
+          "title": "ProPublica",
+          "url": "https://www.propublica.org/feeds/propublica/main",
+          "site": "propublica.org",
+          "blurb": "Investigative journalism in the public interest.",
+          "postsPerWeek": 16.5
+        },
+        {
+          "title": "The Conversation",
+          "url": "https://theconversation.com/global/articles.atom",
+          "site": "theconversation.com",
+          "blurb": "Academics explain the news.",
+          "postsPerWeek": 9.8
+        },
+        {
+          "title": "The Guardian: World",
+          "url": "https://www.theguardian.com/world/rss",
+          "site": "theguardian.com",
+          "blurb": "World news from The Guardian.",
+          "postsPerWeek": 52.7
+        }
+      ]
+    },
+    {
+      "name": "Reading & writing",
+      "icon": "book",
+      "feeds": [
+        {
+          "title": "The Marginalian",
+          "url": "https://www.themarginalian.org/feed/",
+          "site": "themarginalian.org",
+          "blurb": "Maria Popova on books, art and meaning.",
+          "postsPerWeek": 7.4
+        },
+        {
+          "title": "Austin Kleon",
+          "url": "https://austinkleon.com/feed/",
+          "site": "austinkleon.com",
+          "blurb": "Notes on reading, writing and making things.",
+          "postsPerWeek": 2.5
+        },
+        {
+          "title": "Raven Shelf",
+          "url": "https://ravenshelf.com/feed.xml",
+          "site": "ravenshelf.com",
+          "blurb": "New writing from every Raven Shelf writer.",
+          "postsPerWeek": 2.0
+        }
+      ]
+    },
+    {
+      "name": "En español",
+      "icon": "character.bubble",
+      "feeds": [
+        {
+          "title": "BBC Mundo",
+          "url": "https://feeds.bbci.co.uk/mundo/rss.xml",
+          "site": "bbc.com/mundo",
+          "blurb": "Noticias del mundo de la BBC.",
+          "postsPerWeek": 19.7
+        },
+        {
+          "title": "El País",
+          "url": "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada",
+          "site": "elpais.com",
+          "blurb": "La portada de El País.",
+          "postsPerWeek": 50.0
+        },
+        {
+          "title": "Xataka",
+          "url": "https://www.xataka.com/feedburner.xml",
+          "site": "xataka.com",
+          "blurb": "Tecnología y ciencia en español.",
+          "postsPerWeek": 187.4
+        }
+      ]
+    }
+  ]
+}

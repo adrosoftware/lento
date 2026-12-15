@@ -1,0 +1,20 @@
+.build/
+build/
+dist/
+.DS_Store
+*.xcuserstate
+.swiftpm/
+dist-release.log
+# Personal signing / notarization settings
+Config/app.local.env
+*.local.env
+# Xcode
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+DerivedData/
+*.dSYM/
+.swiftpm/xcode/
+
+# Internal notes, QA screenshots and audits (kept locally, not published)
+notes/

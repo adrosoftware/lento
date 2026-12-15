@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>__APP_NAME__</string>
+	<key>CFBundleIdentifier</key><string>__BUNDLE_ID__</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>__APP_NAME__</string>
+	<key>CFBundleDisplayName</key><string>__APP_NAME__</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>__VERSION__</string>
+	<key>CFBundleVersion</key><string>__BUILD__</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>LSMinimumSystemVersion</key><string>__MIN_MACOS__</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.news</string>
+	<key>ATSApplicationFontsPath</key><string>Fonts</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<!-- Only HTTPS through the system; no custom or proprietary encryption. -->
+	<key>ITSAppUsesNonExemptEncryption</key><false/>
+	<!-- Feeds are addresses the reader chooses, and many old ones are plain http. Lento asks for
+	     https first and keeps the https address when the site has one (FeedFetcher.refreshUpgrading);
+	     only feeds and pages that have no https at all load over http. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key><true/>
+	</dict>
+	<key>NSHumanReadableCopyright</key><string>© 2026 Adro Morelos</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>OPML</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>CFBundleTypeExtensions</key><array><string>opml</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>

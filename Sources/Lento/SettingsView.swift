@@ -1,0 +1,439 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import SwiftUI
+import AI
+
+enum SettingsCategory: String, CaseIterable, Identifiable {
+    case general, appearance, reading, ai
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .general: "General"
+        case .appearance: "Appearance"
+        case .reading: "Reading"
+        case .ai: "AI"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .general: "gearshape"
+        case .appearance: "circle.lefthalf.filled"
+        case .reading: "book"
+        case .ai: "sparkle"
+        }
+    }
+}
+
+/// Settings as a modal over the main window, laid out like Poiesis's SettingsModal: a title with a
+/// close button, a 188pt category list, and flat groups of rows on the page background.
+struct SettingsModal: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var t
+
+    var body: some View {
+        @Bindable var model = model
+        ZStack {
+            // `.ps-settings-page`: a scrim over the window; a click outside closes.
+            Color.black.opacity(t.dark ? 0.5 : 0.32).ignoresSafeArea()
+                .onTapGesture { model.settingsOpen = false }
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("Settings").font(t.font(19, .semibold)).foregroundStyle(t.p.text)
+                    Spacer()
+                    PlainIconButton(symbol: "xmark", help: "Close (Esc)") { model.settingsOpen = false }
+                }
+                .padding(.bottom, t.s(14))
+
+                HStack(alignment: .top, spacing: t.s(32)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(SettingsCategory.allCases) { c in
+                            SettingsNavItem(category: c, active: model.settingsCategory == c) { model.settingsCategory = c }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: t.s(188))
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            switch model.settingsCategory {
+                            case .general: GeneralSettings()
+                            case .appearance: AppearanceSettings()
+                            case .reading: ReadingSettings()
+                            case .ai: AISettings()
+                            }
+                        }
+                        .padding(.trailing, Tok.Space.s2).padding(.bottom, Tok.Space.s6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollIndicators(.automatic)
+                    .id(model.settingsCategory)
+                }
+            }
+            .padding(.top, t.s(18)).padding(.horizontal, t.s(22))
+            .frame(maxWidth: 920, maxHeight: 760)
+            .background {
+                // Shadow on the panel shape only, so text and controls don't cast one.
+                RoundedRectangle(cornerRadius: Tok.Radius.surface).fill(t.p.bg)
+                    .shadow(color: .black.opacity(t.dark ? 0.6 : 0.28), radius: 30, y: 24)
+            }
+            .overlay(RoundedRectangle(cornerRadius: Tok.Radius.surface).stroke(t.dark ? Color.white.opacity(0.08) : t.p.border, lineWidth: 1))
+            .padding(Tok.Space.s7 - Tok.Space.s1) // 40pt from the window edges
+            .environment(\.settingsFlat, true)
+        }
+    }
+}
+
+/// `.ps-settings-navitem`: 32pt rows, 7pt radius, muted until hovered; the active one sits on the sunken colour.
+struct SettingsNavItem: View {
+    @Environment(\.theme) var t
+    let category: SettingsCategory
+    let active: Bool
+    let action: () -> Void
+    @State var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: t.s(9)) {
+                Image(systemName: category.icon).font(t.icon(Tok.Icon.side)).frame(width: t.s(Tok.Size.sideIcon))
+                Text(category.label).font(t.font(14, active ? .semibold : .regular))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(active || hover ? t.p.text : t.p.textMuted)
+            .padding(.horizontal, t.s(10)).frame(minHeight: t.s(32))
+            .background(active ? t.p.sunken : hover ? t.p.soft : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+    }
+}
+
+struct AppearanceSettings: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var t
+
+    var body: some View {
+        @Bindable var model = model
+        SettingsGroup(title: "Theme") {
+            SettingsRow(label: "Appearance", hint: "Follow the system, or always light or dark.") {
+                Segmented(options: Appearance.allCases.map { ($0, $0.label) }, value: $model.prefs.appearance)
+            }
+            SettingsRow(label: "Interface size", hint: "Scales text and controls.") {
+                Segmented(options: [(1.0, "100%"), (1.15, "115%"), (1.3, "130%"), (1.5, "150%")], value: $model.prefs.uiScale)
+            }
+            SettingsRow(label: "Sidebar in light theme", hint: "Poiesis's dark sidebar, or a light one.") {
+                Segmented(options: [(true, "Dark"), (false, "Light")], value: $model.prefs.sidebarDarkInLight)
+            }
+            SettingsRow(label: "Smart Feeds in the sidebar", hint: "Right under Today and the Calendar, or after your collections and tags.") {
+                Segmented(options: [(true, "On top"), (false, "At the bottom")], value: $model.prefs.smartFeedsOnTop)
+            }
+        }
+        SettingsGroup(title: "Color theme") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: t.s(150)), spacing: Tok.Space.s3)], spacing: Tok.Space.s3) {
+                ForEach(model.themes) { th in themeCard(th) }
+            }
+            .padding(.bottom, Tok.Space.s3)
+            SettingsRow(label: "Import a theme", hint: "Any Poiesis theme file (.json). Missing colors use Phi.") {
+                PillButton(title: "Import…") { model.importTheme() }
+            }
+            SettingsRow(label: "Poiesis themes", hint: model.poiesisThemesLinked
+                        ? "Themes you install in Poiesis show up here."
+                        : "Let Lento read the themes you installed in Poiesis (read-only).") {
+                if model.poiesisThemesLinked {
+                    PillButton(title: "Unlink") { model.unlinkPoiesisThemes() }
+                } else {
+                    PillButton(title: "Use Poiesis Themes…") { model.linkPoiesisThemes() }
+                }
+            }
+        }
+    }
+
+    /// A tiny window in the theme's colors: sidebar, a page with lines of text, and the accent.
+    func themeCard(_ th: ThemeFile) -> some View {
+        let dark = model.resolvedDark
+        let tokens = (dark ? th.dark : th.light) ?? (dark ? Palette.phiDark : Palette.phiLight)
+        let p = Palette(tokens, fallback: dark ? Palette.phiDark : Palette.phiLight)
+        let on = model.prefs.colorTheme == th.id
+        return Button { model.prefs.colorTheme = th.id } label: {
+            VStack(alignment: .leading, spacing: Tok.Space.s2) {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(0..<3, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 2).fill(i == 0 ? p.accent : p.textFaint.opacity(0.5))
+                                .frame(width: i == 0 ? 22 : 18, height: 4)
+                        }
+                    }
+                    .padding(8).frame(width: 40, alignment: .topLeading).frame(maxHeight: .infinity, alignment: .top)
+                    .background(p.bgSidebar)
+                    VStack(alignment: .leading, spacing: 5) {
+                        RoundedRectangle(cornerRadius: 2).fill(p.text).frame(width: 46, height: 5)
+                        ForEach([70, 62, 66], id: \.self) { w in
+                            RoundedRectangle(cornerRadius: 2).fill(p.textMuted.opacity(0.55)).frame(width: CGFloat(w), height: 3)
+                        }
+                        Capsule().fill(p.accent).frame(width: 26, height: 8).padding(.top, 2)
+                    }
+                    .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(p.bg)
+                }
+                .frame(height: t.s(74))
+                .clipShape(RoundedRectangle(cornerRadius: Tok.Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: Tok.Radius.control)
+                    .strokeBorder(on ? t.p.accent : t.p.border, lineWidth: on ? 2 : 1))
+                HStack(spacing: 4) {
+                    Text(th.label).font(t.font(Tok.Typo.small, on ? .semibold : .medium)).foregroundStyle(t.p.text)
+                    if on { Image(systemName: "checkmark").font(t.icon(Tok.Icon.small)).foregroundStyle(t.p.accent) }
+                }
+                // A theme with one mode: Phi stands in for the other, and the card says so.
+                if th.id != "phi", (th.light == nil) != (th.dark == nil) {
+                    Text(th.light == nil ? "Dark only · Phi when light" : "Light only · Phi when dark")
+                        .font(t.font(11)).foregroundStyle(t.p.textFaint)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(th.description ?? th.label)
+    }
+}
+
+struct ReadingSettings: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var t
+    var body: some View {
+        @Bindable var model = model
+        SettingsGroup(title: "Text") {
+            SettingsRow(label: "Typeface") {
+                Segmented(options: ReaderFont.allCases.map { ($0, $0.label) }, value: $model.prefs.readerFont)
+            }
+            SettingsRow(label: "Text size") {
+                Stepper("\(Int(model.prefs.readerSize)) pt", value: $model.prefs.readerSize, in: 14...28, step: 1)
+            }
+            SettingsRow(label: "Line length", hint: "Characters per line; 65–75 reads best.") {
+                Stepper("\(model.prefs.readerChars)", value: $model.prefs.readerChars, in: 50...100, step: 2)
+            }
+            SettingsRow(label: "Show images and embeds", hint: "Off keeps articles to just the text.") {
+                Toggle("", isOn: $model.prefs.showImages).toggleStyle(.ps).labelsHidden()
+            }
+        }
+        SettingsGroup(title: "Lists") {
+            SettingsRow(label: "Same story once", hint: "When several feeds carry the same link or headline, show it once and list the others on the article.") {
+                Toggle("", isOn: $model.prefs.sameStoryOnce).toggleStyle(.ps).labelsHidden()
+            }
+        }
+        SettingsGroup(title: "Muted") {
+            VStack(alignment: .leading, spacing: Tok.Space.s2) {
+                Text("Articles that match are hidden from every list, not deleted. Search still finds them. Mute words for one feed in its Feed Settings.")
+                    .font(t.font(12)).foregroundStyle(t.p.textFaint).fixedSize(horizontal: false, vertical: true)
+                MuteEditor()
+            }
+            .padding(.vertical, Tok.Space.s2)
+            SettingsRow(label: "Show muted articles", hint: model.mutedCount == 0 ? "Nothing is hidden right now."
+                        : model.mutedCount == 1 ? "1 article is hidden." : "\(model.mutedCount) articles are hidden.") {
+                Toggle("", isOn: $model.prefs.showMuted).toggleStyle(.ps).labelsHidden()
+            }
+        }
+        .onAppear { model.refreshMutedCount() }
+        Text("j / k move · space next unread · s star · t tag · m read · o open · ⌘. reading mode · ⌘P everything")
+            .font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct GeneralSettings: View {
+    @Environment(AppModel.self) var model
+    var body: some View {
+        @Bindable var model = model
+        SettingsGroup(title: "Refresh") {
+            SettingsRow(label: "Check for new articles", hint: "While the app is running.") {
+                Picker("", selection: $model.prefs.refreshMinutes) {
+                    Text("Every 15 minutes").tag(15); Text("Every 30 minutes").tag(30)
+                    Text("Every hour").tag(60); Text("Every 3 hours").tag(180); Text("Manually").tag(0)
+                }.labelsHidden().frame(width: 180)
+            }
+            SettingsRow(label: "Feed timeout", hint: "How long a feed or article page may take before Lento gives up. Raise it for slow sites.") {
+                Picker("", selection: $model.prefs.feedTimeout) {
+                    ForEach([10, 20, 30, 60, 120], id: \.self) { Text("\($0) seconds").tag($0) }
+                }.labelsHidden().frame(width: 180)
+            }
+            SettingsRow(label: "Mark a feed broken after", hint: "Failed refreshes in a row, so one slow moment doesn't flag a feed.") {
+                Picker("", selection: $model.prefs.brokenAfter) {
+                    ForEach([1, 2, 3, 5, 10], id: \.self) { Text($0 == 1 ? "1 failure" : "\($0) failures").tag($0) }
+                }.labelsHidden().frame(width: 180)
+            }
+            SettingsRow(label: "Launch at login") {
+                Toggle("", isOn: $model.prefs.launchAtLogin).toggleStyle(.ps).labelsHidden()
+            }
+            SettingsRow(label: "Unread count on Dock icon", hint: "Off by default: the app uses dots, not counts.") {
+                Toggle("", isOn: $model.prefs.dockBadge).toggleStyle(.ps).labelsHidden()
+            }
+        }
+        NotificationSettings()
+        SettingsGroup(title: "Subscriptions") {
+            SettingsRow(label: "OPML", hint: "You can also drop an .opml file onto the window.") {
+                HStack {
+                    PillButton(title: "Import…") { model.chooseOPMLToImport() }
+                    PillButton(title: "Export…") { model.exportOPML() }
+                }
+            }
+            SettingsRow(label: "Library folder", hint: AppPaths.support.path) {
+                PillButton(title: "Show") { NSWorkspace.shared.open(AppPaths.support) }
+            }
+            SettingsRow(label: "Start over", hint: "Erase every feed, article and setting, then begin again from the welcome screen.") {
+                PillButton(title: "Reset \(AppPaths.appName)…", danger: true) { model.resetOpen = true }
+            }
+            SettingsRow(label: "Welcome", hint: "The first-launch tour, with the starter feeds.") {
+                PillButton(title: "Show") { model.onboardingOpen = true; NSApp.windows.first { $0.identifier?.rawValue.contains("main") == true || $0.canBecomeMain }?.makeKeyAndOrderFront(nil) }
+            }
+        }
+    }
+}
+
+struct AISettings: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var t
+    @State var key = ""
+    @State var testing = false
+    @State var testResult: String?
+    @State var testOK = false
+
+    var body: some View {
+        @Bindable var model = model
+        let config = model.prefs.aiConfig
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Optional. Bring your own AI provider. Without one, Lento shows no AI at all. Nothing is sent until you ask for key points or turn on Priority sort. Keys stay in your Mac's Keychain.")
+                .font(t.font(Tok.Typo.body)).foregroundStyle(t.p.textMuted).padding(.bottom, Tok.Space.s5)
+                .fixedSize(horizontal: false, vertical: true)
+            SettingsGroup(title: "Provider") {
+                SettingsRow(label: "Provider") {
+                    Picker("", selection: Binding(get: { config?.kind }, set: { kind in
+                        model.prefs.aiConfig = kind.map { AIConfig(kind: $0) }
+                        key = kind.flatMap { AIKeychain.load($0) } ?? ""
+                        model.refreshAIReady()
+                        testResult = nil
+                    })) {
+                        Text("None").tag(AIProviderKind?.none)
+                        ForEach(AIProviderKind.allCases) { Text($0.label).tag(AIProviderKind?.some($0)) }
+                    }.labelsHidden().frame(width: 220)
+                }
+                if let c = config {
+                    SettingsRow(label: "Model", hint: "Any model id your provider accepts.") {
+                        TextField(c.kind.suggestedModel, text: Binding(get: { c.model }, set: { model.prefs.aiConfig?.model = $0 }))
+                            .textFieldStyle(.roundedBorder).frame(width: 240)
+                    }
+                    if c.kind.editableBaseURL {
+                        SettingsRow(label: "Base URL", hint: "OpenAI-compatible endpoint, e.g. http://localhost:11434/v1") {
+                            TextField("https://…/v1", text: Binding(get: { c.baseURL }, set: { model.prefs.aiConfig?.baseURL = $0 }))
+                                .textFieldStyle(.roundedBorder).frame(width: 240)
+                        }
+                    }
+                    if c.kind.needsKey {
+                        SettingsRow(label: "API key", hint: "Saved in the Keychain only.") {
+                            SecureField("Paste key", text: $key)
+                                .textFieldStyle(.roundedBorder).frame(width: 240)
+                                .onSubmit { saveKey(c.kind) }
+                                .onDisappear { saveKey(c.kind) }
+                                .onChange(of: key) { _, _ in testResult = nil }
+                        }
+                    }
+                    SettingsRow(label: "Connection", hint: testResult) {
+                        HStack {
+                            if testing { ProgressView().controlSize(.small) }
+                            PillButton(title: "Test connection") { Task { await test(c) } }
+                        }
+                    }
+                }
+            }
+            if config != nil {
+                SettingsGroup(title: "Features") {
+                    SettingsRow(label: "Key points", hint: "3 to 5 points above the article, only when you press ✦ (⇧⌘K). Never replaces the article.") {
+                        Toggle("", isOn: $model.prefs.aiSummaries).toggleStyle(.ps).labelsHidden()
+                    }
+                    SettingsRow(label: "Priority sort", hint: "Adds Priority to the sort menu. Sends titles, feed names and how often you open each feed, never article text. Newest first stays the default.") {
+                        Toggle("", isOn: $model.prefs.aiPriority).toggleStyle(.ps).labelsHidden()
+                    }
+                    SettingsRow(label: "Ask before sending", hint: "Show again what is sent, the next time you use each feature.") {
+                        Button("Ask Again") { model.prefs.aiSummaryConsent = false; model.prefs.aiPriorityConsent = false; model.prefs.sortPriority = false }
+                            .disabled(!model.prefs.aiSummaryConsent && !model.prefs.aiPriorityConsent)
+                    }
+                }
+                SettingsGroup(title: "Usage") {
+                    let u = model.store.aiUsage()
+                    SettingsRow(label: "This month", hint: "\(u.requests) requests · \(u.inputTokens + u.outputTokens) tokens") { EmptyView() }
+                    SettingsRow(label: "Monthly limit", hint: "Requests stop at this number until next month.") {
+                        Picker("", selection: $model.prefs.aiLimit.monthlyRequests) {
+                            ForEach([50, 100, 300, 1000, 0], id: \.self) { Text($0 == 0 ? "No limit" : "\($0) requests").tag($0) }
+                        }.labelsHidden().frame(width: 160)
+                    }
+                    SettingsRow(label: "Cached results", hint: "Key points and priority scores are kept, so asking twice costs nothing.") {
+                        PillButton(title: "Clear") { try? model.store.aiClearCache(); model.summary = [:]; model.priority = [:] }
+                    }
+                }
+            }
+        }
+        .onAppear { if let k = config?.kind { key = AIKeychain.load(k) ?? "" } }
+    }
+
+    func saveKey(_ kind: AIProviderKind) {
+        try? AIKeychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines), for: kind)
+        model.refreshAIReady()
+    }
+
+    func test(_ c: AIConfig) async {
+        if c.kind.needsKey { saveKey(c.kind) }
+        testing = true; testResult = nil
+        defer { testing = false }
+        do {
+            let p = try AIFactory.provider(c, key: AIKeychain.load(c.kind))
+            let r = try await p.chat(system: "Reply with the single word: ok", messages: [AIMessage(.user, "ping")], maxTokens: 16)
+            testOK = true
+            testResult = "Connected to \(r.model)."
+        } catch let e as AIError {
+            testOK = false; testResult = e.description
+        } catch {
+            testOK = false; testResult = error.localizedDescription
+        }
+    }
+}
+
+
+/// The main switch, what macOS currently allows, and who is set to notify.
+struct NotificationSettings: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var t
+
+    var body: some View {
+        let denied = model.notificationStatus == .denied
+        let feedsOn = model.feeds.filter(\.notify).count
+        let smartOn = model.smartFeeds.filter(\.notify).count
+        SettingsGroup(title: "Notifications") {
+            SettingsRow(label: "Notifications", hint: hint(feeds: feedsOn, smart: smartOn)) {
+                Toggle("", isOn: Binding(get: { model.prefs.notifications && !denied }, set: { on in
+                    if on { model.enableNotifications() } else { model.prefs.notifications = false }
+                })).toggleStyle(.ps).labelsHidden().disabled(denied)
+            }
+            if denied {
+                HStack(alignment: .firstTextBaseline, spacing: Tok.Space.s2) {
+                    Image(systemName: "bell.slash").font(t.icon(Tok.Icon.small)).foregroundStyle(t.p.textFaint)
+                    Text("macOS has notifications for Lento turned off.")
+                        .font(t.font(12)).foregroundStyle(t.p.textMuted)
+                    Spacer(minLength: 0)
+                    PillButton(title: "Open System Settings", quiet: true) { model.openNotificationSettings() }
+                }
+                .padding(.vertical, Tok.Space.s2)
+            }
+        }
+        .onAppear { model.checkNotificationStatus() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.checkNotificationStatus() }
+    }
+
+    func hint(feeds: Int, smart: Int) -> String {
+        var parts: [String] = []
+        if feeds > 0 { parts.append(feeds == 1 ? "1 feed" : "\(feeds) feeds") }
+        if smart > 0 { parts.append(smart == 1 ? "1 Smart Feed" : "\(smart) Smart Feeds") }
+        let who = parts.isEmpty ? "Choose feeds in Feed Settings, or Smart Feeds in their editor."
+                                : "On for " + parts.joined(separator: " and ") + "."
+        return "One notification per feed after a refresh, never one per article. Muted articles and repeated stories stay quiet. " + who
+    }
+}

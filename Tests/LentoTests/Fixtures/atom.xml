@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Atom Site</title>
+  <subtitle>An atom feed</subtitle>
+  <link href="https://atom.example/" rel="alternate"/>
+  <link href="https://atom.example/feed.xml" rel="self"/>
+  <icon>/favicon.png</icon>
+  <id>urn:atom</id>
+  <updated>2026-12-01T00:00:00Z</updated>
+  <entry>
+    <title>Entry one</title>
+    <link href="https://atom.example/one"/>
+    <id>urn:one</id>
+    <published>2026-12-01T12:00:00Z</published>
+    <author><name>Grace</name></author>
+    <content type="html">&lt;p&gt;HTML content&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <title>Entry two</title>
+    <link rel="alternate" href="https://atom.example/two"/>
+    <id>urn:two</id>
+    <updated>2026-12-02T12:00:00.123Z</updated>
+    <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>XHTML <em>body</em></p></div></content>
+  </entry>
+</feed>

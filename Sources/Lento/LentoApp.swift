@@ -1,0 +1,94 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import SwiftUI
+import ReaderCore
+
+@main
+struct LentoApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        Window(AppPaths.appName, id: "main") {
+            RootView()
+                .environment(model)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 820)
+        .commands { LentoCommands(model: model) }
+
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+struct LentoCommands: Commands {
+    let model: AppModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About \(AppPaths.appName)") { model.aboutOpen = true }
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { model.settingsOpen = true }.keyboardShortcut(",")
+            Divider()
+            Button("Reset \(AppPaths.appName)…") { model.resetOpen = true }
+        }
+        CommandGroup(replacing: .help) {
+            Button("Welcome to \(AppPaths.appName)") { model.onboardingOpen = true }
+        }
+        CommandGroup(replacing: .newItem) {
+            Button("Add Feed…") { model.addFeedOpen = true }.keyboardShortcut("n")
+            Button("New Smart Feed…") {
+                model.smartEditor = SmartFeed.blank
+            }.keyboardShortcut("n", modifiers: [.command, .option])
+            Button("New Collection…") { model.newCollection() }.keyboardShortcut("n", modifiers: [.command, .shift])
+            Divider()
+            Button("Import OPML…") { model.chooseOPMLToImport() }
+            Button("Export OPML…") { model.exportOPML() }
+        }
+        CommandMenu("Feed") {
+            Button("Refresh All") { Task { await model.refreshAll() } }.keyboardShortcut("r")
+            Button("Command Palette") { model.paletteOpen.toggle() }.keyboardShortcut("p")
+            Button("Search…") { model.paletteOpen = false; model.searchOpen.toggle() }.keyboardShortcut("k")
+            Button("Find in All Articles") { model.paletteOpen = false; model.searchOpen = true }.keyboardShortcut("f")
+            Divider()
+            Button("Tidy Up") { model.selection = .tidy }
+            Button("Mark All as Read") { model.markAllRead() }.keyboardShortcut("k", modifiers: [.command, .option])
+        }
+        CommandMenu("Article") {
+            Button("Next") { model.move(1) }.keyboardShortcut(.downArrow, modifiers: [.command])
+            Button("Previous") { model.move(-1) }.keyboardShortcut(.upArrow, modifiers: [.command])
+            Button("Next Unread") { model.nextUnread() }
+            Divider()
+            Button("Toggle Star") { model.toggleStar() }.keyboardShortcut("s", modifiers: [.command, .shift])
+            Button("Toggle Read") { model.toggleRead() }.keyboardShortcut("u", modifiers: [.command, .shift])
+            Button("Tags…") { if model.current != nil { model.tagSheetForArticle = true } }.keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("Open Original") { model.openInBrowser() }.keyboardShortcut("o")
+            Button(model.listeningID != nil && model.listeningID == model.current?.id && !model.listeningPaused ? "Pause Listening" : "Listen")
+                { model.toggleListen() }.keyboardShortcut("l", modifiers: [.command, .shift]).disabled(model.current == nil)
+            if model.listeningID != nil { Button("Stop Listening") { Listener.shared.stop() } }
+            Button(model.showingWeb ? "Show in Reader" : "Show Web Page") { model.toggleWebMode() }.keyboardShortcut("w", modifiers: [.command, .shift])
+            if model.canSummarize {
+                Button("Key Points") { Task { await model.summarize() } }.keyboardShortcut("k", modifiers: [.command, .shift])
+            }
+        }
+        CommandGroup(after: .toolbar) {
+            Toggle("Show Previews", isOn: Binding(get: { model.prefs.showPreviews }, set: { model.prefs.showPreviews = $0 }))
+            Toggle("Show Thumbnails", isOn: Binding(get: { model.prefs.showThumbnails }, set: { model.prefs.showThumbnails = $0 }))
+            Divider()
+            Button(model.sidebarShown ? "Hide Sidebar" : "Show Sidebar") { model.toggleSidebar() }.keyboardShortcut("s", modifiers: [.command, .control])
+            Button(model.readingMode ? "Leave Reading Mode" : "Reading Mode") { model.toggleReadingMode() }.keyboardShortcut(".")
+            Divider()
+            ForEach([TimeWindow.today, .week, .month], id: \.self) { w in
+                Button(w.label) { model.selection = .window(w) }
+            }
+            Button("Calendar") { model.selection = .calendar }
+            Button("Starred") { model.selection = .starred }
+        }
+    }
+}

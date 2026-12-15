@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head><title>Subs</title></head>
+  <body>
+    <outline text="Tech">
+      <outline text="Swift">
+        <outline type="rss" text="Swift Blog" xmlUrl="https://swift.example/feed.xml" htmlUrl="https://swift.example/"/>
+      </outline>
+      <outline type="rss" text="Tech News" xmlUrl="https://news.example/rss"/>
+    </outline>
+    <outline type="rss" text="Loose" xmlUrl="https://loose.example/atom.xml"/>
+  </body>
+</opml>

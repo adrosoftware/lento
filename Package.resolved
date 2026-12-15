@@ -1,0 +1,24 @@
+{
+  "originHash" : "5e4317a4b1fd23ae463502c15175b3f29d1a2ebe786db60da197b3f4db7da554",
+  "pins" : [
+    {
+      "identity" : "feedkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/nmdias/FeedKit",
+      "state" : {
+        "revision" : "02a67fe6cba6aade0d430bb4d9956ed9104988ec",
+        "version" : "10.10.4"
+      }
+    },
+    {
+      "identity" : "grdb.swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/groue/GRDB.swift",
+      "state" : {
+        "revision" : "ba709ef3c4976c5bde0eea7e997d6a7e31ac1c8d",
+        "version" : "7.12.1"
+      }
+    }
+  ],
+  "version" : 3
+}
