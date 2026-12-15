@@ -285,6 +285,18 @@ enum ScreenshotSupport {
                         model.selectedArticleID = model.articles.dropFirst(i).first?.id ?? model.articles.first?.id
                     }
                     if screen == "reading" { model.readingMode = true }
+                    // -LentoListenPart n: mark the paragraph Listen reads as its nth part (0 is the
+                    // title), as if reading aloud, without any sound.
+                    if d.object(forKey: "LentoListenPart") != nil {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            guard let a = model.current, let blocks = model.readyBlocks(for: a) else { return }
+                            let parts = SpeechScript.parts(title: a.title, blocks: blocks)
+                            let n = min(d.integer(forKey: "LentoListenPart"), parts.count - 1)
+                            model.listeningID = a.id
+                            model.listeningBlock = parts[n].block
+                            print("LISTEN part \(n): \(parts[n].text.prefix(80))")
+                        }
+                    }
                     if d.bool(forKey: "LentoKeyPoints") {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { Task { await model.summarize() } }
                     }

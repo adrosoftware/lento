@@ -47,15 +47,21 @@ struct ArticleBody: View, Equatable {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var t
     let blocks: [ContentBlock]
+    /// Each shown block's position in the article's full block list, which Listen counts in
+    /// (the lead picture and its caption are shown above the body, not in it).
+    let positions: [Int]
     /// Stands for the blocks when SwiftUI asks whether the body changed: comparing the blocks
     /// themselves means comparing every paragraph's text, on every update of the reader.
     let key: Int
 
-    init(blocks: [ContentBlock], article: Int64) {
-        self.blocks = blocks
+    init(blocks: [(Int, ContentBlock)], article: Int64) {
+        self.blocks = blocks.map(\.1)
+        self.positions = blocks.map(\.0)
+        let blocks = self.blocks
         var h = Hasher()
         h.combine(article)
         h.combine(blocks.count)
+        h.combine(positions.first)
         for b in blocks.prefix(3) { h.combine(b.plainLength) }
         for b in blocks.suffix(3) { h.combine(b.plainLength) }
         key = h.finalize()
@@ -79,8 +85,8 @@ struct ArticleBody: View, Equatable {
                 block(b)
                     // Listen marks the paragraph it is reading with a quiet bar in the margin. The
                     // mark watches Listen on its own, so the article's text isn't rebuilt each time.
-                    .overlay(alignment: .leading) { ListenMark(index: i) }
-                    .id(ListenAnchor(block: i))
+                    .overlay(alignment: .leading) { ListenMark(index: positions[i]) }
+                    .id(ListenAnchor(block: positions[i]))
                     .padding(.top, extraSpace(before: b, index: i))
             }
         }
@@ -412,17 +418,20 @@ struct ArticleView: View {
         return nil
     }
 
-    func bodyBlocks(_ b: [ContentBlock]) -> [ContentBlock] {
-        guard let lead = leadImage(b) else { return b }
-        if lead.fromBody { return Array(b.dropFirst(lead.caption == nil ? 1 : 2)) }
-        return Self.withoutPicture(lead.url.absoluteString, from: b)
+    /// The body's blocks with their positions in the full list: the lead picture (and its
+    /// caption) is shown above the body, so it's left out here.
+    func bodyBlocks(_ b: [ContentBlock]) -> [(Int, ContentBlock)] {
+        let all = Array(b.enumerated()).map { ($0.offset, $0.element) }
+        guard let lead = leadImage(b) else { return all }
+        if lead.fromBody { return Array(all.dropFirst(lead.caption == nil ? 1 : 2)) }
+        return Self.withoutPicture(lead.url.absoluteString, from: all)
     }
 
     /// The blocks without the given picture (and its caption), where the text repeats the lead.
-    static func withoutPicture(_ url: String, from b: [ContentBlock]) -> [ContentBlock] {
-        guard let i = b.firstIndex(where: { if case .image(let s, _, _) = $0 { ImageURL.same(s, url) } else { false } }) else { return b }
+    static func withoutPicture(_ url: String, from b: [(Int, ContentBlock)]) -> [(Int, ContentBlock)] {
+        guard let i = b.firstIndex(where: { if case .image(let s, _, _) = $0.1 { ImageURL.same(s, url) } else { false } }) else { return b }
         var out = b
-        if i + 1 < out.count, case .caption = out[i + 1] { out.remove(at: i + 1) }
+        if i + 1 < out.count, case .caption = out[i + 1].1 { out.remove(at: i + 1) }
         out.remove(at: i)
         return out
     }
@@ -713,8 +722,10 @@ struct ReaderView: View {
     }
 
     var body: some View {
-        var b = blocks
-        let leadImage = lead(b)
+        let all = blocks
+        let leadImage = lead(all)
+        // With positions in the full list, which Listen counts in.
+        var b = Array(all.enumerated()).map { ($0.offset, $0.element) }
         if let i = leadImage?.index { b.remove(at: i) } else if let l = leadImage { b = ArticleView.withoutPicture(l.url.absoluteString, from: b) }
         let feed = model.feed(article.feedID)
         return ScrollViewReader { proxy in

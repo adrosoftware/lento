@@ -22,6 +22,24 @@ import Testing
         #expect(parts[2].before > 0)
     }
 
+    /// The reader marks the paragraph being read by its position in the article's full block list,
+    /// so skipped blocks (a lead picture, its caption) must not shift the count.
+    @Test func partsPointAtTheirBlockPosition() {
+        let blocks: [ContentBlock] = [
+            .image(url: "https://x.example/lead.jpg", alt: ""),
+            .caption("The lead picture"),
+            .paragraph("First paragraph."),
+            .image(url: "https://x.example/b.jpg", alt: ""),
+            .paragraph("Second paragraph."),
+        ]
+        let parts = SpeechScript.parts(title: "The title", blocks: blocks)
+        #expect(parts.map(\.block) == [nil, 2, 4])
+        // The reader shows the body without the lead picture and caption, and keeps each block's
+        // position in the full list: the first paragraph shown is position 2, the one read first.
+        let shown = Array(blocks.enumerated()).dropFirst(2).map(\.offset)
+        #expect(shown.first == parts[1].block)
+    }
+
     @Test func cleansWhatVoicesStumbleOn() {
         #expect(SpeechScript.clean("See https://example.com/a?b=c for more[2].") == "See for more.")
         #expect(SpeechScript.clean("Salt & pepper, e.g. here") == "Salt and pepper, for example, here")
