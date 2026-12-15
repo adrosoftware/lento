@@ -8,6 +8,7 @@
 | k or ↑ | Previous article |
 | ⌘↓ / ⌘↑ | Next / previous article, from anywhere |
 | Space | Next unread |
+| ⌫ | Delete the article (⌘Z undoes) |
 | → or Return | Give the keyboard to the article |
 | ← | Give the keyboard back to the list |
 | ⌃⌘S | Show or hide the sidebar |

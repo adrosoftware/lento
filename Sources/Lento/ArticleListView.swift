@@ -191,6 +191,8 @@ struct ArticleRow: View {
             Divider()
             Button("Open Feed Page") { model.openFeed(article.feedID) }
             if let u = article.url.flatMap(URL.init(string:)) { Button("Open in Browser") { NSWorkspace.shared.open(u) } }
+            Divider()
+            Button("Delete Article") { model.deleteArticles([article.id]) }
         }
     }
 }

@@ -115,7 +115,7 @@ struct RootView: View {
                 HStack(spacing: Tok.Space.s3) {
                     Text(toast.text).font(t.font(Tok.Typo.control)).foregroundStyle(t.p.text)
                     if toast.undo {
-                        Button("Undo") { model.undoRemove() }.buttonStyle(.plain)
+                        Button("Undo") { model.undoLast() }.buttonStyle(.plain)
                             .font(t.font(Tok.Typo.control, .semibold)).foregroundStyle(t.p.accent)
                     }
                     if toast.getVoices {
@@ -287,6 +287,10 @@ enum ScreenshotSupport {
                         model.selectedArticleID = model.articles.dropFirst(i).first?.id ?? model.articles.first?.id
                     }
                     if screen == "reading" { model.readingMode = true }
+                    // -LentoDelete YES: delete the picked article, to show the toast and Recently Deleted.
+                    if d.bool(forKey: "LentoDelete") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { model.deleteArticles() }
+                    }
                     // -LentoListenPart n: mark the paragraph Listen reads as its nth part (0 is the
                     // title), as if reading aloud, without any sound.
                     if d.object(forKey: "LentoListenPart") != nil {

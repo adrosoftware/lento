@@ -857,11 +857,57 @@ final class AppModel {
     func unsubscribe(_ ids: [Int64], backup: Bool = true) {
         if backup { writeBackup(ids) }
         try? store.removeFeeds(ids)
-        lastRemoved = ids
+        lastRemoved = ids; lastDeleted = []
         if case .feed(let f) = selection, ids.contains(f) { selection = .window(.today) }
         if case .feed(let f) = detail, ids.contains(f) { detail = .article }
         reloadSidebar(); reloadArticles()
         show(ids.count == 1 ? "Unsubscribed." : "Removed \(ids.count) feeds.", undo: true)
+    }
+
+    /// Articles deleted last, for Undo.
+    @ObservationIgnored var lastDeleted: [(feedID: Int64, guid: String)] = []
+
+    /// Delete the selected article (and the copies of the same story from other feeds that its
+    /// row stands for). It never comes back when the feed refreshes; Undo or Recently Deleted
+    /// put it back.
+    func deleteArticles(_ ids: [Int64]? = nil) {
+        let picked = ids ?? selectedArticleID.map { [$0] } ?? []
+        guard !picked.isEmpty else { return }
+        let copies = picked.flatMap { (storyCopies[$0] ?? []).map(\.id) }
+        let all = picked + copies
+        let keys = all.compactMap { id -> (feedID: Int64, guid: String)? in
+            guard let r = try? store.db.query("SELECT feed_id, guid FROM articles WHERE id = ?", id).first,
+                  let f = r.int("feed_id"), let g = r.string("guid") else { return nil }
+            return (f, g)
+        }
+        // Keep the place in the list: select the next article.
+        let next: Int64? = {
+            guard let last = picked.last, let i = articles.firstIndex(where: { $0.id == last }) else { return nil }
+            return articles.dropFirst(i + 1).first(where: { !picked.contains($0.id) })?.id
+                ?? articles.prefix(i).last(where: { !picked.contains($0.id) })?.id
+        }()
+        if let l = listeningID, all.contains(l) { Listener.shared.stop() }
+        do { try store.deleteArticles(all) } catch { show("Couldn't delete: \(error.localizedDescription)"); return }
+        lastDeleted = keys; lastRemoved = []
+        selectedArticleID = next
+        reloadArticles(); reloadSidebar(); updateBadge()
+        let n = picked.count
+        let text = (n == 1 ? "Article deleted" : "\(n) articles deleted") + (copies.isEmpty ? "" : copies.count == 1 ? ", with its copy from another feed" : ", with \(copies.count) copies from other feeds")
+        show(text, undo: true)
+    }
+
+    func undoDelete() {
+        guard !lastDeleted.isEmpty else { return }
+        let ids = (try? store.restoreDeleted(lastDeleted)) ?? []
+        lastDeleted = []
+        toast = nil
+        reloadArticles(); reloadSidebar(); updateBadge()
+        if let first = ids.first { selectedArticleID = first }
+    }
+
+    /// Undo in the toast and ⌘Z: whatever was removed last.
+    func undoLast() {
+        if !lastDeleted.isEmpty { undoDelete() } else { undoRemove() }
     }
 
     func undoRemove() {
@@ -1419,7 +1465,12 @@ final class AppModel {
         // (Selectable article text is a non-editable text view: keys still belong to Lento there.)
         if let r = NSApp.keyWindow?.firstResponder, (r as? NSTextView)?.isEditable == true || r is NSTextField { return false }
         if NSApp.keyWindow?.attachedSheet != nil || settingsOpen || onboardingOpen || paletteOpen || searchOpen || collectionSheet != nil || addFeedOpen || smartEditor != nil || tagSheetForArticle { return false }
+        // ⌘Z right after deleting articles or removing feeds puts them back.
+        if mods == .command, e.charactersIgnoringModifiers == "z", !lastDeleted.isEmpty || !lastRemoved.isEmpty { undoLast(); return true }
         let inReader = (readerFocused || readingMode) && detail == .article && current != nil && !showingWeb
+        // ⌫ in the list deletes the selected article.
+        if !inReader, !readingMode, mods.isDisjoint(with: [.command, .control, .option]), e.keyCode == 51 || e.keyCode == 117,
+           detail == .article, selectedArticleID != nil { deleteArticles(); return true }
         if inReader, mods.isDisjoint(with: [.command, .control]) {
             let shift = mods.contains(.shift), option = mods.contains(.option)
             switch e.keyCode {

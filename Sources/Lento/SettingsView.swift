@@ -5,6 +5,7 @@
 import SwiftUI
 import AVFoundation
 import AI
+import Storage
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
     case general, appearance, reading, ai
@@ -238,7 +239,8 @@ struct ReadingSettings: View {
             }
         }
         .onAppear { model.refreshMutedCount() }
-        Text("j / k move · space next unread · s star · t tag · m read · o open · ⌘. reading mode · ⌘P everything")
+        RecentlyDeletedSettings()
+        Text("⌫ delete · j / k move · space next unread · s star · t tag · m read · o open · ⌘. reading mode · ⌘P everything")
             .font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint).fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -560,4 +562,51 @@ struct ListenSettings: View {
             languages = Voices.settingsLanguages(); refresh += 1
         }
     }
+}
+
+
+/// Articles deleted in the last 30 days, to put back. Deleted articles never return on refresh.
+struct RecentlyDeletedSettings: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var t
+    @State var items: [FeedStore.DeletedArticle] = []
+
+    var body: some View {
+        SettingsGroup(title: "Recently Deleted") {
+            VStack(alignment: .leading, spacing: Tok.Space.s2) {
+                Text("Deleted articles (⌫ in the list) leave every list and don't come back when their feed refreshes, even if the feed changes their address. They can be restored for 30 days. To hide articles by word instead, use Muted; to keep them but move on, mark them read.")
+                    .font(t.font(12)).foregroundStyle(t.p.textFaint).fixedSize(horizontal: false, vertical: true)
+                if items.isEmpty {
+                    Text("Nothing deleted in the last 30 days.").font(t.font(Tok.Typo.control)).foregroundStyle(t.p.textMuted)
+                } else {
+                    ForEach(items.prefix(50)) { d in
+                        HStack(spacing: Tok.Space.s3) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(d.title.isEmpty ? "Untitled" : d.title).font(t.font(Tok.Typo.control)).foregroundStyle(t.p.text).lineLimit(1)
+                                Text("\(d.feedTitle) · deleted \(d.deletedAt.formatted(.relative(presentation: .named)))")
+                                    .font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint).lineLimit(1)
+                            }
+                            Spacer()
+                            Button("Restore") {
+                                try? model.store.restoreDeleted([(d.feedID, d.guid)])
+                                model.reloadArticles(); model.reloadSidebar(); model.updateBadge()
+                                reload()
+                            }
+                        }
+                    }
+                    if items.count > 1 {
+                        Button("Restore All") {
+                            try? model.store.restoreDeleted(items.map { ($0.feedID, $0.guid) })
+                            model.reloadArticles(); model.reloadSidebar(); model.updateBadge()
+                            reload()
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, Tok.Space.s2)
+        }
+        .onAppear { reload() }
+    }
+
+    func reload() { items = model.store.recentlyDeleted() }
 }

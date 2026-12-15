@@ -88,6 +88,8 @@ struct LentoCommands: Commands {
             Button("Toggle Star") { model.toggleStar() }.keyboardShortcut("s", modifiers: [.command, .shift])
             Button("Toggle Read") { model.toggleRead() }.keyboardShortcut("u", modifiers: [.command, .shift])
             Button("Tags…") { if model.current != nil { model.tagSheetForArticle = true } }.keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("Delete Article (⌫)") { model.deleteArticles() }
+                .disabled(model.selectedArticleID == nil)
             Button("Open Original") { model.openInBrowser() }.keyboardShortcut("o")
             Button(model.listeningID != nil && model.listeningID == model.current?.id && !model.listeningPaused ? "Pause Listening" : "Listen")
                 { model.toggleListen() }.keyboardShortcut("l", modifiers: [.command, .shift]).disabled(model.current == nil)

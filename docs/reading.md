@@ -23,6 +23,22 @@ Return. Then ↑ / ↓ scroll the article, Space and ⇧Space page through it (S
 unread at the end), Home / End and ⌥↑ / ⌥↓ jump. ← gives the keyboard back to the list. See
 [Keyboard shortcuts](keyboard-shortcuts.md).
 
+## Deleting an article
+
+Press ⌫ in the list, or choose Delete Article from the right-click menu or the Article menu. The
+article leaves every list and doesn't come back when its feed refreshes: Lento remembers its id,
+its link (without tracking bits such as `utm_source`) and its headline and day, so a feed that
+renames the entry doesn't bring it back. When the row stands for the same story from several
+feeds, the copies are deleted too.
+
+Undo (or ⌘Z) right after, or restore it from Settings › Reading › Recently Deleted for 30 days.
+After that only a small note of what was deleted stays, until the feed has stopped listing the
+article for 90 days.
+
+Deleting is for one article. To hide every article with a word, name or link, use Muted (Settings ›
+Reading); muted articles are kept and search still finds them. To keep an article but move on,
+mark it read.
+
 ## Listen
 
 The headphones button, ⇧⌘L or "Listen to Article" in ⌘P reads the article aloud: the title, then

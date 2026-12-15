@@ -161,6 +161,19 @@ public final class FeedStore: @unchecked Sendable {
             _ = try? db.execute("ALTER TABLE feeds ADD COLUMN notify INTEGER NOT NULL DEFAULT 0")
             db.userVersion = 11
         }
+        if db.userVersion < 12 {
+            // v12: articles the reader deletes. The tombstone also remembers the article's link and
+            // headline, so a feed that changes the entry's id doesn't bring it back, and a copy of
+            // the article for 30 days, for Recently Deleted.
+            _ = try? db.execute("ALTER TABLE tombstones ADD COLUMN by_reader INTEGER NOT NULL DEFAULT 0")
+            _ = try? db.execute("ALTER TABLE tombstones ADD COLUMN link_key TEXT")
+            _ = try? db.execute("ALTER TABLE tombstones ADD COLUMN title_key TEXT")
+            _ = try? db.execute("ALTER TABLE tombstones ADD COLUMN title TEXT")
+            _ = try? db.execute("ALTER TABLE tombstones ADD COLUMN last_seen_at REAL")
+            _ = try? db.execute("ALTER TABLE tombstones ADD COLUMN snapshot TEXT")
+            try db.execute("CREATE INDEX IF NOT EXISTS tombstones_reader ON tombstones(feed_id, by_reader)")
+            db.userVersion = 12
+        }
     }
 
     // MARK: Mutes
@@ -409,6 +422,104 @@ public final class FeedStore: @unchecked Sendable {
         try db.execute("DELETE FROM feeds WHERE removed_at IS NOT NULL")
     }
 
+    // MARK: Deleting articles
+
+    /// The headline's words and the day it was published: how a deleted article is recognized
+    /// when its feed gives it a new id and a new link.
+    public static func titleKey(_ title: String, _ published: Date?) -> String {
+        let words = StoryGroups.titleWords(title)
+        guard words.count >= 3, let published else { return "" }
+        return words.joined(separator: " ") + "|" + String(Int(published.timeIntervalSince1970 / 86_400))
+    }
+
+    /// Delete articles for good: they leave every list and never come back on refresh. A copy is
+    /// kept for 30 days so they can be restored (Recently Deleted).
+    public func deleteArticles(_ ids: [Int64], now: Date = Date()) throws {
+        guard !ids.isEmpty else { return }
+        let list = ids.map(String.init).joined(separator: ",")
+        let rows = try db.query("SELECT id, feed_id, guid, url, title, published_at FROM articles WHERE id IN (\(list))")
+        try db.transaction {
+            for r in rows {
+                guard let id = r.int("id"), let feed = r.int("feed_id"), let guid = r.string("guid") else { continue }
+                let title = r.string("title") ?? ""
+                try db.execute("""
+                    INSERT OR REPLACE INTO tombstones(feed_id, guid, deleted_at, by_reader, link_key, title_key, title, last_seen_at, snapshot)
+                    SELECT feed_id, guid, ?, 1, ?, ?, title, ?, json_object(
+                      'url', url, 'title', title, 'author', author, 'preview', preview, 'content', content,
+                      'full_content', full_content, 'published_at', published_at, 'received_at', received_at,
+                      'read', read, 'starred', starred, 'enclosure_url', enclosure_url, 'enclosure_type', enclosure_type,
+                      'word_count', word_count, 'image_url', image_url, 'image_caption', image_caption)
+                    FROM articles WHERE id = ?
+                    """, now, StoryGroups.linkKey(r.string("url")), Self.titleKey(title, r.date("published_at")), now, id)
+                _ = feed
+            }
+            try db.execute("DELETE FROM articles WHERE id IN (\(list))")
+        }
+    }
+
+    public struct DeletedArticle: Identifiable, Hashable, Sendable {
+        public var feedID: Int64
+        public var guid: String
+        public var title: String
+        public var feedTitle: String
+        public var deletedAt: Date
+        public var id: String { "\(feedID)|\(guid)" }
+    }
+
+    /// Articles the reader deleted in the last 30 days, newest first.
+    public func recentlyDeleted(now: Date = Date()) -> [DeletedArticle] {
+        let rows = (try? db.query("""
+            SELECT t.feed_id, t.guid, t.title, t.deleted_at, f.title AS feed_title FROM tombstones t JOIN feeds f ON f.id = t.feed_id
+            WHERE t.by_reader = 1 AND t.snapshot IS NOT NULL AND t.deleted_at >= ? AND f.removed_at IS NULL
+            ORDER BY t.deleted_at DESC LIMIT 500
+            """, now.addingTimeInterval(-30 * 86_400))) ?? []
+        return rows.compactMap { r in
+            guard let f = r.int("feed_id"), let g = r.string("guid") else { return nil }
+            return DeletedArticle(feedID: f, guid: g, title: r.string("title") ?? "", feedTitle: r.string("feed_title") ?? "",
+                                  deletedAt: r.date("deleted_at") ?? now)
+        }
+    }
+
+    /// Put deleted articles back, as they were. Returns their new ids.
+    @discardableResult
+    public func restoreDeleted(_ items: [(feedID: Int64, guid: String)]) throws -> [Int64] {
+        var out: [Int64] = []
+        try db.transaction {
+            for (feed, guid) in items {
+                guard let r = try db.query("SELECT snapshot FROM tombstones WHERE feed_id = ? AND guid = ? AND by_reader = 1", feed, guid).first,
+                      let snap = r.string("snapshot") else { continue }
+                let c = try db.execute("""
+                    INSERT OR IGNORE INTO articles(feed_id, guid, url, title, author, preview, content, full_content, published_at, received_at,
+                      read, starred, enclosure_url, enclosure_type, word_count, image_url, image_caption)
+                    SELECT ?, ?, json_extract(s, '$.url'), COALESCE(json_extract(s, '$.title'), ''), json_extract(s, '$.author'),
+                      COALESCE(json_extract(s, '$.preview'), ''), COALESCE(json_extract(s, '$.content'), ''), json_extract(s, '$.full_content'),
+                      json_extract(s, '$.published_at'), json_extract(s, '$.received_at'), COALESCE(json_extract(s, '$.read'), 0),
+                      COALESCE(json_extract(s, '$.starred'), 0), json_extract(s, '$.enclosure_url'), json_extract(s, '$.enclosure_type'),
+                      COALESCE(json_extract(s, '$.word_count'), 0), json_extract(s, '$.image_url'), json_extract(s, '$.image_caption')
+                    FROM (SELECT ? AS s)
+                    """, feed, guid, snap)
+                if c > 0 {
+                    let id = db.lastInsertID
+                    let a = try db.query("SELECT title, content, full_content FROM articles WHERE id = ?", id).first
+                    let body = HTML.plainText(a?.string("full_content") ?? a?.string("content") ?? "")
+                    try db.execute("INSERT INTO articles_fts(rowid, title, body) VALUES (?, ?, ?)", id, a?.string("title") ?? "", body)
+                    out.append(id)
+                }
+                try db.execute("DELETE FROM tombstones WHERE feed_id = ? AND guid = ?", feed, guid)
+            }
+        }
+        return out
+    }
+
+    /// Reader tombstones: drop the copy after 30 days, and the tombstone once its feed hasn't listed
+    /// the article for 90 days.
+    public func pruneDeleted(now: Date = Date()) throws {
+        try db.execute("UPDATE tombstones SET snapshot = NULL WHERE by_reader = 1 AND snapshot IS NOT NULL AND deleted_at < ?",
+                       now.addingTimeInterval(-30 * 86_400))
+        try db.execute("DELETE FROM tombstones WHERE by_reader = 1 AND COALESCE(last_seen_at, deleted_at) < ?",
+                       now.addingTimeInterval(-90 * 86_400))
+    }
+
     /// Insert new items, skipping known and deleted ones. Returns how many were new.
     @discardableResult
     public func upsertItems(feedID: Int64, items: [ParsedItem], now: Date = Date()) throws -> Int {
@@ -421,11 +532,25 @@ public final class FeedStore: @unchecked Sendable {
             if let g = r.string("guid") { known[g] = !(r.string("image_url") ?? "").isEmpty }
         }
         let gone = Set(((try? db.query("SELECT guid FROM tombstones WHERE feed_id = ?", feedID)) ?? []).compactMap { $0.string("guid") })
+        // Deleted by the reader: also matched by link (without tracking bits) and by headline and day,
+        // for feeds that change an entry's id.
+        var goneLinks: [String: String] = [:], goneTitles: [String: String] = [:]   // key -> tombstone guid
+        for r in (try? db.query("SELECT guid, link_key, title_key FROM tombstones WHERE feed_id = ? AND by_reader = 1", feedID)) ?? [] {
+            guard let g = r.string("guid") else { continue }
+            if let l = r.string("link_key"), !l.isEmpty { goneLinks[l] = g }
+            if let t = r.string("title_key"), !t.isEmpty { goneTitles[t] = g }
+        }
+        var stillListed = Set<String>()   // reader tombstones the feed still carries
         struct New { let it: ParsedItem; let date: Date; let plain: String; let preview: String; let words: Int; let thumb: String? }
         var fresh: [New] = [], pictures: [(guid: String, url: String)] = []
         var newest: Date?
         var seen = Set<String>()
-        for it in items where !it.guid.isEmpty && !gone.contains(it.guid) && seen.insert(it.guid).inserted {
+        for it in items where !it.guid.isEmpty && seen.insert(it.guid).inserted {
+            if gone.contains(it.guid) { stillListed.insert(it.guid); continue }
+            if !goneLinks.isEmpty || !goneTitles.isEmpty {
+                if let l = StoryGroups.linkKey(it.url), let g = goneLinks[l] { stillListed.insert(g); continue }
+                if let g = goneTitles[Self.titleKey(it.title, it.published)] { stillListed.insert(g); continue }
+            }
             let date = min(it.published ?? now, now)
             newest = max(newest ?? date, date)
             if let hasPicture = known[it.guid] {
@@ -439,6 +564,9 @@ public final class FeedStore: @unchecked Sendable {
         }
         return try db.transaction {
             var added = 0
+            for g in stillListed {
+                try db.execute("UPDATE tombstones SET last_seen_at = ? WHERE feed_id = ? AND guid = ? AND by_reader = 1", now, feedID, g)
+            }
             for n in fresh {
                 let it = n.it
                 let c = try db.execute("""
@@ -877,7 +1005,8 @@ public final class FeedStore: @unchecked Sendable {
                 deleted += try db.execute("DELETE \(filter)", cutoff, c.id)
             }
             // Tombstones only need to outlive what feeds still carry.
-            try db.execute("DELETE FROM tombstones WHERE deleted_at < ?", now.addingTimeInterval(-400 * 86_400))
+            try db.execute("DELETE FROM tombstones WHERE by_reader = 0 AND deleted_at < ?", now.addingTimeInterval(-400 * 86_400))
+            try pruneDeleted(now: now)
         }
         return deleted
     }
