@@ -32,6 +32,10 @@ struct LentoCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
             Button("About \(AppPaths.appName)") { model.aboutOpen = true }
+            if Updates.shared.available {
+                Button("Check for Updates…") { Updates.shared.checkNow() }
+                    .disabled(!Updates.shared.canCheck)
+            }
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { model.settingsOpen = true }.keyboardShortcut(",")

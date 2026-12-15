@@ -270,6 +270,7 @@ struct GeneralSettings: View {
             }
         }
         NotificationSettings()
+        UpdateSettings()
         SettingsGroup(title: "Subscriptions") {
             SettingsRow(label: "OPML", hint: "You can also drop an .opml file onto the window.") {
                 HStack {

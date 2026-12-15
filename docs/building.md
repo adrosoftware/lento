@@ -10,7 +10,8 @@ make build      # debug build: build/debug/Lento.app (ad-hoc signed)
 make run        # build and open it
 make dev        # rebuild and relaunch whenever a source file changes
 make test       # unit tests (swift test)
-make release    # universal build, Developer ID signature, DMG, notarize, staple, verify
+make release    # universal build, Developer ID signature, DMG, notarize, staple, verify, appcast
+make publish    # tag v<version>, GitHub release with the DMG and appcast.xml
 make appstore   # Mac App Store .pkg; make appstore UPLOAD=1 also uploads it
 make clean
 ```
@@ -56,7 +57,35 @@ To build under your own name, change `BUNDLE_ID` in `Config/app.env` too.
 ## Releases
 
 `make release` reads the version from `Config/app.env` (or `make release VERSION=1.1.0`), raises
-the build number by one, and writes a notarized, stapled `dist/Lento-<version>.dmg`.
+the build number by one, and writes a notarized, stapled `dist/Lento-<version>.dmg`, its SHA-256,
+and `dist/appcast.xml`, the update feed.
+
+Then commit the build number, push, write `docs/releases/<version>.md`, and run `make publish`. It
+tags `v<version>`, pushes only that tag, and creates the GitHub release with the DMG, the checksum in
+the notes and `appcast.xml`. It needs `gh auth login`.
+
+## Updates (Sparkle)
+
+The DMG build updates itself with [Sparkle](https://sparkle-project.org). The Mac App Store build
+doesn't include Sparkle at all: `scripts/appstore.sh` builds with `LENTO_APPSTORE=1`, which
+`Package.swift` reads, and the code checks `canImport(Sparkle)`. Debug builds include the framework
+but have no feed address, so the updater stays off.
+
+- **Feed**: `SUFeedURL` is `https://adro.rocks/lento/appcast.xml`. That address redirects to
+  `https://github.com/adrorocker/lento/releases/latest/download/appcast.xml`, the appcast attached to
+  the newest release, so the feed can move later without a new app. Sparkle follows HTTPS redirects.
+  Each appcast's enclosure points at that release's DMG on GitHub.
+- **Signing**: updates are signed with an EdDSA key. The public half is `SPARKLE_PUBLIC_KEY` in
+  `Config/app.env` (and `SUPublicEDKey` in the app); the private half lives only in the login
+  Keychain, under the account `SPARKLE_ACCOUNT`, made with Sparkle's `generate_keys`. Back it up:
+  `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account lento -x <file>`, kept somewhere
+  safe and offline. Without it, no copy of Lento in the world can be updated again.
+- **Sandbox**: Lento stays sandboxed. The release build turns on Sparkle's installer launcher service
+  (`SUEnableInstallerLauncherService`) and adds the two `mach-lookup` exceptions it needs
+  (`<bundle id>-spks`, `-spki`) to its entitlements. `scripts/bundle.sh` signs Sparkle's helpers,
+  then the framework, then the app.
+- **Your own fork** must use its own key and feed: run `generate_keys --account <name>`, then change
+  `SPARKLE_PUBLIC_KEY`, `SPARKLE_ACCOUNT`, `SPARKLE_FEED_URL` and `GITHUB_REPO` along with `BUNDLE_ID`.
 
 `make appstore` signs with Apple Distribution through the Apple Account in Xcode › Settings ›
 Accounts, or an App Store Connect API key (`ASC_KEY_ID` and `ASC_ISSUER_ID` in

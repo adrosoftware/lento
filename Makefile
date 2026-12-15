@@ -4,7 +4,7 @@ include Config/app.env
 -include Config/app.local.env
 export
 
-.PHONY: build run dev test release appstore clean icon
+.PHONY: build run dev test release publish appstore clean icon
 
 build:            ## Debug build → build/debug/$(APP_NAME).app
 	scripts/bundle.sh debug
@@ -20,6 +20,9 @@ test:             ## Unit tests
 
 release:          ## (VERSION comes from Config/app.env; BUILD goes up by one) Universal build, Developer ID sign, DMG, notarize, staple, verify
 	RELEASE_VERSION=$(VERSION) scripts/release.sh
+
+publish:          ## Tag v$(VERSION), push the tag, GitHub release with the DMG and appcast.xml (after make release)
+	scripts/publish.sh
 
 appstore:         ## Mac App Store .pkg (Apple Distribution, sandboxed); UPLOAD=1 also uploads
 	UPLOAD=$(UPLOAD) scripts/appstore.sh

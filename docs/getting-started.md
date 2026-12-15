@@ -4,7 +4,8 @@
 
 Lento needs macOS 15 Sequoia or later. Download the DMG from the
 [latest release](https://github.com/adrorocker/lento/releases/latest), open it and drag Lento to
-Applications. The app is notarized by Apple, so it opens without warnings.
+Applications. The app is notarized by Apple, so it opens without warnings, and it keeps itself up
+to date (Settings › General › Updates).
 
 ## The first feeds
 

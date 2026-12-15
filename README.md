@@ -43,6 +43,12 @@ Download the notarized DMG from the [latest release](https://github.com/adrorock
 open it and drag Lento to Applications. A Mac App Store version is coming. More at
 [adro.rocks/lento](https://adro.rocks/lento).
 
+## Updates
+
+The DMG version checks for updates once a day and asks before installing; Settings › General ›
+Updates turns that off or makes it install on its own, and Lento › Check for Updates… looks right
+away. Updates are signed, and the App Store version is updated by the App Store.
+
 ## Documentation
 
 Start with [Getting started](docs/getting-started.md). Everything else is in [docs/](docs/README.md):

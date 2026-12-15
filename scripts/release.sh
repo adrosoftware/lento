@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One command: bump build → universal Release build → Developer ID sign (hardened runtime)
-# → DMG → notarize (notarytool, waits) → staple → verify.
+# → DMG → notarize (notarytool, waits) → staple → verify → Sparkle signature and appcast.
 #
 #   make release                 # bumps BUILD, keeps VERSION
 #   make release VERSION=0.2.0   # sets VERSION too
@@ -94,5 +94,39 @@ xcrun stapler validate "$APP"
 spctl -a -vv -t exec "$APP"
 spctl -a -vv -t open --context context:primary-signature "$DMG"
 
+# --- update feed ------------------------------------------------------------------------
+# Sign the stapled DMG with the Sparkle key in the login Keychain and write the appcast that
+# make publish attaches to the GitHub release. adro.rocks/lento/appcast.xml points at it.
+SPARKLE_BIN=".build/artifacts/sparkle/Sparkle/bin"
+TAG="v$VERSION"
+DOWNLOAD="https://github.com/$GITHUB_REPO/releases/download/$TAG/$(basename "$DMG")"
+SIG="$("$SPARKLE_BIN/sign_update" --account "$SPARKLE_ACCOUNT" "$DMG")"   # sparkle:edSignature="…" length="…"
+[[ "$SIG" == *edSignature* ]] || { echo "sign_update failed: $SIG" >&2; exit 1; }
+APPCAST="$DIST/appcast.xml"
+cat > "$APPCAST" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>$APP_NAME</title>
+    <link>https://adro.rocks/lento</link>
+    <description>Updates for $APP_NAME.</description>
+    <language>en</language>
+    <item>
+      <title>$APP_NAME $VERSION</title>
+      <pubDate>$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")</pubDate>
+      <sparkle:version>$BUILD</sparkle:version>
+      <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>$MIN_MACOS</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/$GITHUB_REPO/releases</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[<p>$APP_NAME $VERSION. <a href="https://github.com/$GITHUB_REPO/releases/tag/$TAG">What's new</a></p>]]></description>
+      <enclosure url="$DOWNLOAD" type="application/octet-stream" $SIG />
+    </item>
+  </channel>
+</rss>
+XML
+xmllint --noout "$APPCAST"
+shasum -a 256 "$DMG" | tee "$DMG.sha256"
+
 echo
 echo "==> Done: $DMG  (submission $SUB_ID)"
+echo "    Feed: $APPCAST. Publish with: make publish"
