@@ -73,10 +73,14 @@ public enum DailyBrief {
         public var feed: String
         public var preview: String
         public var received: Date
+        /// When the feed says it was published (the day lists go by this too). Lento's arrival
+        /// time when the feed gives no date.
+        public var published: Date
         /// What the article says, in a few sentences, written from its first paragraphs.
         public var digest: String?
-        public init(id: Int64, title: String, feed: String, preview: String, received: Date, digest: String? = nil) {
-            self.id = id; self.title = title; self.feed = feed; self.preview = preview; self.received = received; self.digest = digest
+        public init(id: Int64, title: String, feed: String, preview: String, received: Date, published: Date? = nil, digest: String? = nil) {
+            self.id = id; self.title = title; self.feed = feed; self.preview = preview; self.received = received
+            self.published = published ?? received; self.digest = digest
         }
     }
 
@@ -103,7 +107,7 @@ public enum DailyBrief {
         what the text says; no opinions, no hype. Poems, essays and personal posts are fine: say \
         what they are about. Write in the article's language. Reply with one line per article, \
         starting with its number in brackets, and nothing else:
-        [12] The central bank raised its main rate to 4.5%, citing inflation that has stayed high. Markets fell about 1%.
+        [<article number>] <two or three sentences on that article>
         """
 
     public static func digestPrompt(_ sources: [Source], characters: Int = digestSourceCharacters) -> String {
@@ -179,8 +183,15 @@ public enum DailyBrief {
         let today = day(now, calendar: calendar)
         let seen = Set(brief?.day == today ? brief?.seen ?? [] : [])
         let start = calendar.startOfDay(for: now)
-        let fresh = items.filter { $0.received >= start && $0.received <= now && !seen.contains($0.id) }
-            .sorted { $0.received > $1.received }
+        // Published today, like the Today list: an older post that only arrived today (a new
+        // subscription, a feed catching up) isn't today's news.
+        let fresh = items.filter { $0.published >= start && $0.published <= now && !seen.contains($0.id) }
+            .sorted { $0.published > $1.published }
+            // A feed that sends the same story again under a new id: once is enough.
+            .reduce(into: (seen: Set<String>(), out: [Item]())) { acc, it in
+                let key = it.feed + "\u{1}" + it.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                if it.title.isEmpty || acc.seen.insert(key).inserted { acc.out.append(it) }
+            }.out
         return Array(fresh.prefix(limit))
     }
 
@@ -200,11 +211,11 @@ public enum DailyBrief {
         commentary of your own) | article numbers, comma-separated
         NEW: one or two sentences on what this update adds | article numbers
 
-        For example:
-        HEADLINE: A rate rise and a coastal storm lead the day.
-        OVERVIEW: The central bank's rate rise dominated the morning, with markets and lenders reacting. A winter storm closed coastal roads and cut power to thousands. Elsewhere, Apple shipped a macOS update.
-        STORY: Interest rates | The central bank raised its main rate a quarter point to 4.5%, citing inflation that has stayed high. Stocks fell about 1%, and lenders expect mortgage rates to rise next week. | 12, 15
-        NEW: A storm reached the coast this afternoon, closing several roads. | 31
+        The shape, with placeholders in angle brackets (write about the articles, never about these):
+        HEADLINE: <the day so far in one sentence>
+        OVERVIEW: <three to five sentences>
+        STORY: <subject> | <what the articles say about it> | <article numbers, e.g. 12, 15>
+        NEW: <what the new articles add> | <article numbers>
 
         Name each story by its subject, from what the articles are about; never a label like "News", \
         "Top news" or "Updates". Give 3 to 6 STORY lines covering the whole day, most important first \
@@ -236,6 +247,52 @@ public enum DailyBrief {
             out += about.isEmpty ? "\n" : ": \(about)\n"
         }
         return out
+    }
+
+    // MARK: The whole day in passes
+
+    /// A model that reads little at once writes the day's first brief (or a rewrite) in passes:
+    /// each group of articles becomes a few stories, then the brief is written from the stories.
+    /// `groups` says which articles each item stands for (an article stands for itself).
+    public static func notes(from partial: Brief, groups: [Int64: [Int64]], now: Date) -> (items: [Item], groups: [Int64: [Int64]]) {
+        var items: [Item] = [], out: [Int64: [Int64]] = [:], used = Set<Int64>()
+        for t in partial.themes {
+            let covered = t.articleIDs.flatMap { groups[$0] ?? [$0] }
+            // Each story goes by one of its own article numbers, so the next pass can cite it.
+            guard let key = t.articleIDs.first(where: { !used.contains($0) }), !covered.isEmpty else { continue }
+            used.insert(key)
+            var seen = Set<Int64>()
+            out[key] = covered.filter { seen.insert($0).inserted }
+            items.append(Item(id: key, title: t.title, feed: out[key]!.count == 1 ? "1 article" : "\(out[key]!.count) articles",
+                              preview: t.text, received: now, published: now, digest: t.text))
+        }
+        return (items, out)
+    }
+
+    /// The brief written from stories, its sources put back: every article each story stands for,
+    /// and every article the passes covered as seen.
+    public static func expanded(_ b: Brief, groups: [Int64: [Int64]], covered: [Item]) -> Brief {
+        var b = b
+        for i in b.themes.indices {
+            var seen = Set<Int64>()
+            b.themes[i].articleIDs = b.themes[i].articleIDs.flatMap { groups[$0] ?? [$0] }.filter { seen.insert($0).inserted }
+        }
+        b.seen = covered.map(\.id)
+        b.coveredUntil = max(covered.map(\.received).max() ?? b.coveredUntil, b.coveredUntil)
+        return b
+    }
+
+    /// Groups of at most `size`, in order.
+    public static func groups(_ items: [Item], size: Int) -> [[Item]] {
+        stride(from: 0, to: items.count, by: max(1, size)).map { Array(items[$0..<min($0 + max(1, size), items.count)]) }
+    }
+
+    /// How many requests a brief in passes takes: one per group, again for the stories while
+    /// they don't fit, then the brief (a rough count for the progress, assuming four stories a group).
+    public static func passCount(_ n: Int, size: Int) -> Int {
+        var n = n, total = 0
+        while n > size { let g = (n + size - 1) / size; total += g; n = min(g * 4, n - 1) }
+        return total + 1
     }
 
     /// Asked again when an answer misses the format (small local models now and then).
@@ -435,7 +492,15 @@ public enum DailyBrief {
 
     /// The brief as an article: HTML for the reader, plain text for search and Listen, and a preview.
     /// `sources` gives each article's title and feed; links open the article in Lento.
-    public static func article(_ b: Brief, sources: [Int64: (title: String, feed: String)],
+    /// An article the brief was written from, for the list at its end.
+    public struct SourceDetail: Sendable {
+        public var id: Int64, title: String, feed: String, published: Date, received: Date
+        public init(id: Int64, title: String, feed: String, published: Date, received: Date) {
+            self.id = id; self.title = title; self.feed = feed; self.published = published; self.received = received
+        }
+    }
+
+    public static func article(_ b: Brief, sources: [Int64: (title: String, feed: String)], details: [SourceDetail] = [],
                                calendar: Calendar = .current) -> (html: String, plain: String, preview: String) {
         func esc(_ s: String) -> String {
             s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
@@ -480,6 +545,21 @@ public enum DailyBrief {
         }
         let n = b.seen.count
         html += "<p><small>Written by \(esc(b.model.isEmpty ? "your AI" : b.model)) from \(n) article\(n == 1 ? "" : "s"), last updated \(esc(time.string(from: b.updatedAt))).</small></p>\n"
+        // Every article the brief was written from, so what went in can be checked.
+        if !details.isEmpty {
+            let stamp = DateFormatter(); stamp.calendar = calendar; stamp.timeZone = calendar.timeZone
+            stamp.dateStyle = .medium; stamp.timeStyle = .short; stamp.doesRelativeDateFormatting = true
+            html += "<h2>Sources</h2>\n<ul>\n"
+            for d in details.sorted(by: { $0.published > $1.published }) {
+                let name = d.title.isEmpty ? d.feed : d.title
+                // Lento dates an article when it arrives if the feed gives no date (or a future one).
+                let when = abs(d.published.timeIntervalSince(d.received)) < 1
+                    ? "no date in the feed, arrived \(stamp.string(from: d.received))"
+                    : "published \(stamp.string(from: d.published)), arrived \(stamp.string(from: d.received))"
+                html += "<li><a href=\"lento://article/\(d.id)\">\(esc(name))</a> (\(esc(d.feed))) <small>\(esc(when))</small></li>\n"
+            }
+            html += "</ul>\n"
+        }
         let preview = b.headline.isEmpty ? (b.themes.first?.text ?? "") : b.headline
         return (html, plain.joined(separator: "\n\n"), preview)
     }

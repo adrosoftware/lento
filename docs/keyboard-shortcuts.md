@@ -34,13 +34,17 @@
 | ⇧⌘L | Listen, pause, resume |
 | ⇧⌘K | Key points (when AI is set up) |
 | ⌘. | Reading mode |
+| ⌘F | Find in the open article |
+| ⌘G / ⇧⌘G, or Return / ⇧Return in the find bar | Next / previous match |
+| ⌘E | Find the selected text |
+| Esc | Close the find bar |
 
 ## Everything else
 
 | Keys | Does |
 |---|---|
 | ⌘P | Command palette: actions, feeds, collections, tags, days ("last Friday") |
-| ⌘K or ⌘F | Search all articles |
+| ⌘K or ⇧⌘F | Search all articles (⌘F too when no article is open) |
 | ⌘N | Add a feed |
 | ⇧⌘N | New collection |
 | ⌥⌘N | New Smart Feed |

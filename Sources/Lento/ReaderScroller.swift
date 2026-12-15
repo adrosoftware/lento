@@ -14,6 +14,33 @@ final class ReaderScroller {
 
     enum Step { case line(Int), page(Int), top, bottom }
 
+    /// How far the article is scrolled from its top, in points.
+    var offset: Double {
+        guard let sv = scrollView, let doc = sv.documentView else { return 0 }
+        let clip = sv.contentView
+        let maxY = max(0, doc.frame.height - clip.bounds.height)
+        return Double(doc.isFlipped ? clip.bounds.origin.y : maxY - clip.bounds.origin.y)
+    }
+
+    /// Scroll back to where an article was, once its text is laid out (it arrives a moment after
+    /// the article opens). Gives up after two seconds, or when another article opens.
+    func restore(_ fromTop: Double, for articleID: Int64, tries: Int = 20) {
+        restoring = articleID
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.restoring == articleID, let sv = self.scrollView, let doc = sv.documentView else { return }
+                let clip = sv.contentView
+                let maxY = max(0, doc.frame.height - clip.bounds.height)
+                if maxY + 1 < CGFloat(fromTop), tries > 0 { self.restore(fromTop, for: articleID, tries: tries - 1); return }
+                let target = min(CGFloat(fromTop), maxY)
+                clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: doc.isFlipped ? target : maxY - target))
+                sv.reflectScrolledClipView(clip)
+                self.restoring = nil
+            }
+        }
+    }
+    private var restoring: Int64?
+
     /// Returns false when there was nowhere to go (already at that end).
     @discardableResult
     func scroll(_ step: Step) -> Bool {

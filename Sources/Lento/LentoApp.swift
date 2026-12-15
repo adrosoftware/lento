@@ -71,15 +71,26 @@ struct LentoCommands: Commands {
             Button("Import OPML…") { model.chooseOPMLToImport() }
             Button("Export OPML…") { model.exportOPML() }
         }
+        // Edit › Find: in the open article; with no article open, ⌘F searches all articles.
+        CommandGroup(replacing: .textEditing) {
+            Menu("Find") {
+                Button("Find…") { model.findInArticle() }.keyboardShortcut("f")
+                Button("Find Next") { ArticleFind.shared.next() }.keyboardShortcut("g")
+                    .disabled(!ArticleFind.shared.isOpen)
+                Button("Find Previous") { ArticleFind.shared.previous() }.keyboardShortcut("g", modifiers: [.command, .shift])
+                    .disabled(!ArticleFind.shared.isOpen)
+                Button("Use Selection for Find") { if model.current != nil { ArticleFind.shared.useSelection() } }.keyboardShortcut("e")
+            }
+        }
         CommandMenu("Feed") {
             Button("Refresh All") { Task { await model.refreshAll() } }.keyboardShortcut("r")
             Button("Command Palette") { model.paletteOpen.toggle() }.keyboardShortcut("p")
             Button("Search…") { model.paletteOpen = false; model.searchOpen.toggle() }.keyboardShortcut("k")
-            Button("Find in All Articles") { model.paletteOpen = false; model.searchOpen = true }.keyboardShortcut("f")
+            Button("Find in All Articles") { model.paletteOpen = false; model.searchOpen = true }.keyboardShortcut("f", modifiers: [.command, .shift])
             Divider()
             Button("Tidy Up") { model.selection = .tidy }
             if model.briefAvailable {
-                Button("Today So Far") { model.showBriefAgain(); Task { await model.updateBrief(force: true) } }
+                Button("Update Today So Far") { model.showBriefAgain(); Task { await model.updateBrief(force: true) } }
             }
             Button("Mark All as Read") { model.markAllRead() }.keyboardShortcut("k", modifiers: [.command, .option])
         }
@@ -91,6 +102,8 @@ struct LentoCommands: Commands {
             Button("Toggle Star") { model.toggleStar() }.keyboardShortcut("s", modifiers: [.command, .shift])
             Button("Toggle Read") { model.toggleRead() }.keyboardShortcut("u", modifiers: [.command, .shift])
             Button("Tags…") { if model.current != nil { model.tagSheetForArticle = true } }.keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("Close Article (Esc)") { model.closeArticle() }
+                .disabled(model.current == nil || model.detail != .article)
             Button("Delete Article (⌫)") { model.deleteArticles() }
                 .disabled(model.selectedArticleID == nil)
             Button("Open Original") { model.openInBrowser() }.keyboardShortcut("o")
@@ -109,6 +122,10 @@ struct LentoCommands: Commands {
             Button(model.sidebarShown ? "Hide Sidebar" : "Show Sidebar") { model.toggleSidebar() }.keyboardShortcut("s", modifiers: [.command, .control])
             Button(model.readingMode ? "Leave Reading Mode" : "Reading Mode") { model.toggleReadingMode() }.keyboardShortcut(".")
             Divider()
+            Button("Back") { model.goBack() }.keyboardShortcut("[").disabled(!model.canGoBack)
+            Button("Forward") { model.goForward() }.keyboardShortcut("]").disabled(!model.canGoForward)
+            Divider()
+            if model.briefAvailable { Button("Today So Far") { model.selection = .brief } }
             ForEach([TimeWindow.today, .week, .month], id: \.self) { w in
                 Button(w.label) { model.selection = .window(w) }
             }

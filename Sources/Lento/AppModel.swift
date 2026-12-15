@@ -13,6 +13,8 @@ import Storage
 import AI
 
 enum SidebarSelection: Hashable {
+    /// Today so far: the day's brief, and the days before it.
+    case brief
     case window(TimeWindow)
     case starred
     case collection(Int64)
@@ -102,9 +104,13 @@ final class AppModel {
         didSet {
             guard selection != oldValue else { return }
             scope = .all
+            if selection == .brief { loadBrief() }
             reloadArticles()
             // A feed opens on its home page; picking an article replaces it.
             if case .feed(let id) = selection { selectedArticleID = nil; detail = .feed(id) } else { detail = .article }
+            // Today so far: today's articles in the list, today's brief (or the latest day's) in the reader.
+            if selection == .brief, !navigating, let id = todayBriefID ?? briefList.first?.id { openBriefArticle(id) }
+            scheduleVisit()
         }
     }
 
@@ -151,10 +157,13 @@ final class AppModel {
     var selectedArticleID: Int64? { didSet { if selectedArticleID != oldValue { openSelected() } } }
     var current: Article? {
         // Reading aloud stops when another article opens.
-        didSet { if let id = listeningID, current?.id != id { Listener.shared.stop() } }
+        didSet {
+            if let id = listeningID, current?.id != id { Listener.shared.stop() }
+            if current?.id != oldValue?.id { scheduleVisit() }
+        }
     }
     var currentTags: [Tag] = []
-    var detail: Detail = .article
+    var detail: Detail = .article { didSet { if detail != oldValue { scheduleVisit() } } }
 
     // Modes & sheets
     var readingMode = false
@@ -226,8 +235,14 @@ final class AppModel {
         // -LentoBrief YES: write or update today's brief right away, and print how long it took.
         // -LentoOpenBrief YES: open today's brief (for screenshots).
         if UserDefaults.standard.bool(forKey: "LentoOpenBrief") {
-            Task { try? await Task.sleep(for: .seconds(1.2)); self.selection = .window(.today); self.loadBrief(); self.reloadArticles()
-                   if let id = self.todayBriefID { self.selectedArticleID = id } }
+            Task { try? await Task.sleep(for: .seconds(1.2)); self.selection = .brief }
+        }
+        if let q = UserDefaults.standard.string(forKey: "LentoFind") {
+            // Screenshots: find in the open article, optionally on to a later match.
+            Task {
+                try? await Task.sleep(for: .seconds(2.5)); ArticleFind.shared.open(with: q)
+                for _ in 0..<UserDefaults.standard.integer(forKey: "LentoFindNext") { try? await Task.sleep(for: .seconds(0.3)); ArticleFind.shared.next() }
+            }
         }
         if UserDefaults.standard.bool(forKey: "LentoBrief") {
             Task { try? await Task.sleep(for: .seconds(1)); await self.updateBrief(force: true); print("PERF brief done: \(self.briefError ?? "ok")"); fflush(stdout) }
@@ -242,6 +257,7 @@ final class AppModel {
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
         checkNotificationStatus()
         HangWatchdog.shared.start()
+        fillSearchIndexLater()
         updateTidySuggestions()
         if !prefs.hasOnboarded && !Launch.skipOnboarding { onboardingOpen = true }
         Task {
@@ -334,6 +350,7 @@ final class AppModel {
     /// The keyboard is in the article (clicked into it, or → / Return from the list): ↑/↓ scroll it.
     var readerFocused = false
     @ObservationIgnored nonisolated(unsafe) private var clickMonitor: Any?
+    @ObservationIgnored nonisolated(unsafe) private var navMouseMonitor: Any?
     /// What is typed in the search window.
     var searchDraft = ""
     var confirmUnsubscribe: Int64?
@@ -437,13 +454,14 @@ final class AppModel {
 
     var effectiveWindow: TimeWindow {
         if case .window(let w) = selection { return w }
+        if selection == .brief { return .today }
         return scope
     }
 
     /// What the current selection lists, and whether it reads oldest first.
     var currentSource: (ArticleSource, oldestFirst: Bool)? {
         switch selection {
-        case .window, .calendar: return (.all, prefs.sortOldestFirst)
+        case .brief, .window, .calendar: return (.all, prefs.sortOldestFirst)
         case .starred: return (.starred, prefs.sortOldestFirst)
         case .collection(let id): return (.collection(id), prefs.sortOldestFirst)
         case .feed(let id): return (.feed(id), prefs.sortOldestFirst)
@@ -518,11 +536,11 @@ final class AppModel {
         } else {
             articles = found; storyCopies = [:]
         }
-        if usingPriority { sortByPriority(); Task { await rankUnranked() } }
-        // Today's brief stays at the top of the list.
-        if !prefs.sortOldestFirst, let b = todayBriefID, let i = articles.firstIndex(where: { $0.id == b }), i > 0 {
-            articles.insert(articles.remove(at: i), at: 0)
+        // The briefs have their own row (Today so far): the day lists hold only articles.
+        if selection == .brief || { if case .window = selection { true } else { false } }(), !searching, let b = briefFeedID {
+            articles.removeAll { $0.feedID == b }
         }
+        if usingPriority { sortByPriority(); Task { await rankUnranked() } }
         if let id = selectedArticleID, !articles.contains(where: { $0.id == id }) { selectedArticleID = nil }
         updateBadge()
         if showsCalendar { loadDayCounts() } else if !dayCounts.isEmpty { dayCounts = [:] }
@@ -531,6 +549,7 @@ final class AppModel {
 
     var selectionTitle: String {
         switch selection {
+        case .brief: "Today so far"
         case .window(let w): w.label
         case .calendar: "Calendar"
         case .starred: "Starred"
@@ -1406,6 +1425,8 @@ final class AppModel {
 
     var brief: DailyBrief.Brief?
     var briefWorking = false
+    /// While a brief is written in passes: "Writing brief… 2 of 5".
+    var briefProgress: String?
     var briefError: String?
     var briefCollapsed = false
     /// The day the reader closed the card (it comes back the next day).
@@ -1425,6 +1446,9 @@ final class AppModel {
     func loadBrief(now: Date = Date()) {
         let today = DailyBrief.day(now)
         if brief?.day != today { brief = store.brief(day: today); try? store.retitleBriefs(now: now) }
+        if let b = brief, UserDefaults.standard.bool(forKey: "LentoBriefLog") {
+            briefLog.debug("brief \(b.day, privacy: .public) updated \(b.updatedAt, privacy: .public) seen \(b.seen.map(String.init).joined(separator: ","), privacy: .public) themes \(b.themes.map(\.title).joined(separator: " | "), privacy: .public)")
+        }
         briefPending = DailyBrief.pick(briefCandidates(now: now), brief: brief, now: now).count
         syncBriefEntry(now: now)
     }
@@ -1444,11 +1468,13 @@ final class AppModel {
 
     func writeBriefEntry(_ b: DailyBrief.Brief, unread: Bool, now: Date = Date()) {
         let ids = b.themes.flatMap(\.articleIDs) + b.updates.flatMap { $0.lines.flatMap(\.articleIDs) }
-        let a = DailyBrief.article(b, sources: store.briefLinkSources(ids))
+        let a = DailyBrief.article(b, sources: store.briefLinkSources(ids), details: store.briefSourceDetails(b.seen))
         todayBriefID = try? store.writeBriefArticle(day: b.day, title: DailyBrief.title(day: b.day, now: now), html: a.html, plain: a.plain,
                                                      preview: a.preview, at: b.updatedAt, unread: unread)
         reloadArticles()
-        if let id = todayBriefID, selectedArticleID == id { current = store.article(id) }
+        // The brief open in the reader shows the new text, also when it isn't a row in the list
+        // (Today so far lists today's articles, not the briefs).
+        if let id = todayBriefID, selectedArticleID == id || current?.id == id { current = store.article(id) }
     }
 
     /// A link in the brief: lento://article/123.
@@ -1458,29 +1484,32 @@ final class AppModel {
         return true
     }
 
+    private var briefLog: Logger { Logger(subsystem: "rocks.adro.lento", category: "brief") }
+
     func briefCandidates(now: Date) -> [DailyBrief.Item] {
-        store.briefCandidates(since: Calendar.current.startOfDay(for: now), collections: prefs.aiBriefCollections,
-                              skipRead: prefs.aiBriefSkipRead)
+        let start = Calendar.current.startOfDay(for: now)
+        let items = store.briefCandidates(since: start, collections: prefs.aiBriefCollections, skipRead: prefs.aiBriefSkipRead)
+        // For checking what the brief would use (off unless -LentoBriefLog YES):
+        // `log stream --level debug --predicate 'subsystem == "rocks.adro.lento"'`.
+        if UserDefaults.standard.bool(forKey: "LentoBriefLog") {
+            briefLog.debug("brief candidates since \(start, privacy: .public): \(items.count, privacy: .public)")
+            for it in items {
+                briefLog.debug("brief item \(it.id, privacy: .public) published \(it.published, privacy: .public) received \(it.received, privacy: .public) [\(it.feed, privacy: .public)] \(it.title, privacy: .public)")
+            }
+        }
+        return items
     }
 
-    /// The brief an article was opened from, and that article: while it's showing, a bar (and ⌘[)
-    /// leads back to the brief.
-    var briefReturn: (brief: Int64, article: Int64)?
-    var canReturnToBrief: Bool { briefReturn.map { $0.article == current?.id } ?? false }
-
-    func returnToBrief() {
-        guard let r = briefReturn else { return }
-        briefReturn = nil
-        openBriefArticle(r.brief, remember: false)
-    }
-
-    /// A story heading or source in the brief: the article in the list, or on its own when the list doesn't hold it.
-    func openBriefArticle(_ id: Int64, remember: Bool = true) {
-        if remember, let b = current, isBrief(b), b.id != id { briefReturn = (b.id, id) }
+    /// A story heading or source in the brief: the article in the list, or on its own when the list
+    /// doesn't hold it. Back (⌘[) returns to the brief where it was.
+    func openBriefArticle(_ id: Int64) {
         if articles.contains(where: { $0.id == id }) {
             selectedArticleID = id
         } else if let a = store.article(id) {
+            // Not in the list (a brief, an older article): nothing there stays highlighted.
+            if selectedArticleID != nil { selectedArticleID = nil }
             current = a; currentTags = store.tags(forArticle: id)
+            if !a.read { writeLater({ s in try? s.markOpened(id) }, then: { [weak self] in self?.updateBadge() }) }
         }
         detail = .article
     }
@@ -1495,24 +1524,63 @@ final class AppModel {
     func showBriefAgain() {
         briefDismissedDay = nil
         UserDefaults.standard.removeObject(forKey: "briefDismissedDay")
-        selection = .window(.today)
         syncBriefEntry()
-        reloadArticles()
-        if let id = todayBriefID { selectedArticleID = id }
+        if selection == .brief { reloadArticles() } else { selection = .brief }
+        if let id = todayBriefID { openBriefArticle(id) }
+    }
+
+    /// Briefs, newest day first.
+    var briefList: [ArticleSummary] {
+        guard let f = briefFeedID else { return [] }
+        return store.articles(ArticleQuery(source: .feed(f), window: .all, limit: 400))
+    }
+
+    /// The brief a day before (-1) or after (+1) the one showing.
+    func adjacentBrief(_ by: Int) -> ArticleSummary? {
+        guard let a = current, isBrief(a) else { return nil }
+        let list = briefList
+        guard let i = list.firstIndex(where: { $0.id == a.id }) else { return nil }
+        let j = i - by   // newest first: an earlier day is further down
+        return list.indices.contains(j) ? list[j] : nil
+    }
+
+    func showAdjacentBrief(_ by: Int) {
+        guard let b = adjacentBrief(by) else { return }
+        openBriefArticle(b.id)
+    }
+
+    /// Unread briefs, for the sidebar row.
+    var unreadBriefs: Int {
+        _ = articles.count
+        guard let f = briefFeedID else { return 0 }
+        return (try? store.db.query("SELECT COUNT(*) AS n FROM articles WHERE feed_id = ? AND read = 0", f).first?.int("n")).flatMap { Int($0) } ?? 0
     }
 
     /// Bring the brief up to date with the articles that arrived since the last update. By itself
     /// (after a refresh) it runs at most once per interval and not in Low Power Mode; `force` is
     /// the reader asking.
-    func updateBrief(force: Bool = false, now: Date = Date()) async {
+    func updateBrief(force: Bool = false, fresh: Bool = false, now: Date = Date()) async {
         guard briefAvailable, !briefWorking else { return }
         loadBrief(now: now)
+        // Rewrite: today's brief from scratch, from every article published today.
+        if fresh { brief = nil; briefPending = DailyBrief.pick(briefCandidates(now: now), brief: nil, now: now).count }
         guard force || prefs.aiBriefConsent else { return }
         if !force, briefDismissedDay == DailyBrief.day(now) { return }
         if !force, ProcessInfo.processInfo.isLowPowerModeEnabled { return }
         let small = prefs.aiConfig?.kind.smallContext == true
-        let items = DailyBrief.pick(briefCandidates(now: now), brief: brief, now: now,
-                                    limit: small ? DailyBrief.smallMaxItems : DailyBrief.maxItems)
+        let limit = small ? DailyBrief.smallMaxItems : DailyBrief.maxItems
+        // The day's first brief, or a rewrite, covers the whole day: in passes when it doesn't fit
+        // in one request. Updates after it send only what's new.
+        if brief == nil || brief?.isEmpty == true {
+            let all = DailyBrief.pick(briefCandidates(now: now), brief: nil, now: now, limit: .max)
+            if all.count > limit {
+                guard DailyBrief.due(brief: nil, now: now, interval: prefs.aiBriefInterval, newCount: all.count, force: force) else { return }
+                guard prefs.aiLimit.allows(used: store.aiUsage().requests) else { briefError = AIError.usageLimitReached.description; return }
+                await briefInPasses(all, limit: limit, small: small, now: now)
+                return
+            }
+        }
+        let items = DailyBrief.pick(briefCandidates(now: now), brief: brief, now: now, limit: limit)
         guard DailyBrief.due(brief: brief, now: now, interval: prefs.aiBriefInterval, newCount: items.count, force: force) else {
             if force && items.isEmpty { briefError = nil }
             return
@@ -1576,6 +1644,86 @@ final class AppModel {
             }
             #endif
             _ = started; _ = digestSeconds
+        } catch {
+            briefError = (error as? AIError)?.description ?? error.localizedDescription
+        }
+    }
+
+    /// The whole day for a model that reads little at once: each group of articles becomes a few
+    /// stories, the stories are grouped again while they don't fit, and the brief is written from
+    /// them. Its sources are every article the stories stand for.
+    func briefInPasses(_ all: [DailyBrief.Item], limit: Int, small: Bool, now: Date) async {
+        prefs.aiBriefConsent = true
+        briefWorking = true
+        briefError = nil
+        let total = DailyBrief.passCount(all.count, size: limit)
+        var step = 0
+        func progress(_ what: String) { briefProgress = "\(what)… \(min(step + 1, total)) of \(total)" }
+        defer { briefWorking = false; briefProgress = nil }
+        let started = Date()
+        do {
+            let p = try aiProvider()
+            let preview = small ? DailyBrief.smallPreviewCharacters : DailyBrief.previewCharacters
+            briefProgress = "Reading \(all.count) articles…"
+            let digested = try await withDigests(all, provider: p, small: small)
+            let digestSeconds = Date().timeIntervalSince(started)
+            var model = ""
+            // One request: the stories (or brief) for these items, or nil when the answer can't be read.
+            func write(_ items: [DailyBrief.Item]) async throws -> DailyBrief.Brief? {
+                let r = try await p.answer(.brief, system: DailyBrief.system,
+                                           prompt: DailyBrief.prompt(brief: nil, items: items, now: now, previewCharacters: preview),
+                                           maxTokens: 8192)
+                try? store.aiRecordUsage(input: r.inputTokens, output: r.outputTokens)
+                model = r.model
+                return DailyBrief.merge(r.text, into: nil, items: items, now: now, model: r.model)
+            }
+            var level = digested, groups: [Int64: [Int64]] = [:], covered: [DailyBrief.Item] = []
+            var firstPass = true
+            while level.count > limit {
+                var next: [DailyBrief.Item] = [], nextGroups: [Int64: [Int64]] = [:]
+                var queue = DailyBrief.groups(level, size: limit)[...]
+                while let chunk = queue.first {
+                    queue = queue.dropFirst()
+                    progress("Writing brief")
+                    do {
+                        if let partial = try await write(chunk) {
+                            let n = DailyBrief.notes(from: partial, groups: groups, now: now)
+                            next += n.items; nextGroups.merge(n.groups) { a, _ in a }
+                            if firstPass { covered += chunk }
+                        }
+                        step += 1
+                    } catch AIError.tooLong where chunk.count > 2 {
+                        // Too much for one request: in two halves.
+                        let half = chunk.count / 2
+                        queue = [Array(chunk.prefix(half)), Array(chunk.dropFirst(half))] + queue
+                    } catch AIError.refused {
+                        step += 1   // the next update tries these again
+                    }
+                }
+                firstPass = false
+                guard !next.isEmpty else { briefError = "The brief couldn't be written from these articles. Try again, or another model in Settings › AI."; return }
+                // Stories that don't shrink (a model giving one story per article) go in as they are.
+                level = next.count < level.count ? next : Array(next.prefix(limit))
+                groups = nextGroups
+            }
+            progress("Writing brief")
+            guard let final = try await write(level) else {
+                briefError = "The brief couldn't be read from the answer. Try again, or another model in Settings › AI."
+                return
+            }
+            let merged = DailyBrief.expanded(final, groups: groups, covered: covered.isEmpty ? level : covered)
+            _ = model
+            try? store.saveBrief(merged)
+            brief = merged
+            briefPending = DailyBrief.pick(briefCandidates(now: now), brief: merged, now: now).count
+            writeBriefEntry(merged, unread: selectedArticleID != todayBriefID || selectedArticleID == nil)
+            #if DEBUG || LENTO_DEV
+            if UserDefaults.standard.bool(forKey: "LentoBrief") {
+                print(String(format: "PERF brief in passes: %d articles, %d requests, %.1f s (digests %.1f s)", all.count, step + 1,
+                             Date().timeIntervalSince(started), digestSeconds)); fflush(stdout)
+            }
+            #endif
+            _ = digestSeconds
         } catch {
             briefError = (error as? AIError)?.description ?? error.localizedDescription
         }
@@ -1673,6 +1821,100 @@ final class AppModel {
         if current != nil { readingMode = true }
     }
 
+    // MARK: Back and forward
+
+    /// Where the reader is: the sidebar row, the article (or feed page) showing.
+    struct Place: Equatable {
+        var selection: SidebarSelection
+        var article: Int64?
+        var feedPage: Int64?
+    }
+
+    var place: Place {
+        var feedPage: Int64?
+        if case .feed(let id) = detail { feedPage = id }
+        return Place(selection: selection, article: feedPage == nil ? current?.id : nil, feedPage: feedPage)
+    }
+
+    var history = NavHistory<Place>()
+    /// Applying a place from the history: what changes then isn't a new step.
+    @ObservationIgnored private var navigating = false
+    @ObservationIgnored private var visitPending = false
+    @ObservationIgnored private var leavingScroll: Double = 0
+
+    /// Several changes from one click (a row, then its first article) make one step: the place is
+    /// noted once things settle, with the scroll offset of the place being left.
+    func scheduleVisit() {
+        guard !navigating, !visitPending else { return }
+        visitPending = true
+        leavingScroll = ReaderScroller.shared.offset
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.visitPending = false
+            guard !self.navigating else { return }
+            self.history.visit(self.place, leavingScroll: self.leavingScroll)
+        }
+    }
+
+    var canGoBack: Bool { history.canGoBack }
+    var canGoForward: Bool { history.canGoForward }
+
+    func goBack() {
+        dropGonePlaces()
+        guard let e = history.goBack(leavingScroll: ReaderScroller.shared.offset) else { return }
+        go(to: e)
+    }
+
+    func goForward() {
+        dropGonePlaces()
+        guard let e = history.goForward(leavingScroll: ReaderScroller.shared.offset) else { return }
+        go(to: e)
+    }
+
+    /// Deleted articles and removed feeds or rows leave the history before a step.
+    private func dropGonePlaces() {
+        history.remove { p in
+            if let id = p.article, store.article(id) == nil { return true }
+            if let f = p.feedPage, feed(f) == nil { return true }
+            switch p.selection {
+            case .feed(let id): return feed(id) == nil
+            case .collection(let id): return !collections.contains { $0.id == id }
+            case .smart(let id): return !smartFeeds.contains { $0.id == id }
+            default: return false
+            }
+        }
+    }
+
+    private func go(to e: NavHistory<Place>.Entry) {
+        navigating = true
+        defer { navigating = false }
+        let p = e.place
+        if selection != p.selection { selection = p.selection }
+        if let f = p.feedPage {
+            detail = .feed(f)
+        } else if let id = p.article {
+            guard let a = store.article(id) else { return }
+            if articles.contains(where: { $0.id == id }) {
+                if selectedArticleID == id { current = a; currentTags = store.tags(forArticle: id) } else { selectedArticleID = id }
+            } else {
+                current = a; currentTags = store.tags(forArticle: id)
+            }
+            detail = .article
+            let y = e.scroll
+            if y > 0 { ReaderScroller.shared.restore(y, for: id) }
+        } else {
+            selectedArticleID = nil; current = nil; detail = .article
+        }
+    }
+
+    /// Back to the empty reader; the list stays where it is.
+    func closeArticle() {
+        readerFocused = false
+        readingMode = false
+        if selectedArticleID != nil { selectedArticleID = nil } else { current = nil }
+        detail = .article
+    }
+
     // MARK: Keyboard
 
     private func installKeyMonitor() {
@@ -1683,6 +1925,17 @@ final class AppModel {
         }
         // A click in the article gives it the keyboard (↑/↓ then scroll it). Selectable text takes the
         // click itself, so this watches the mouse rather than relying on a tap gesture.
+        // The mouse's back and forward buttons.
+        navMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) { [weak self] event in
+            nonisolated(unsafe) let e = event
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self, !self.modalOpen else { return false }
+                if e.buttonNumber == 3 { self.goBack(); return true }
+                if e.buttonNumber == 4 { self.goForward(); return true }
+                return false
+            }
+            return handled ? nil : event
+        }
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             nonisolated(unsafe) let e = event
             MainActor.assumeIsolated {
@@ -1693,6 +1946,32 @@ final class AppModel {
             }
             return event
         }
+    }
+
+    /// Articles missing from the search index (and pages downloaded before search read them) go in,
+    /// in the background, a batch at a time.
+    func fillSearchIndexLater() {
+        let store = self.store
+        Task.detached(priority: .utility) {
+            let log = Logger(subsystem: "rocks.adro.lento", category: "search")
+            var missing = 0, pages = 0
+            let started = Date()
+            while true {
+                let r = store.fillSearchIndex()
+                missing += r.missing; pages += r.pages
+                if r.missing == 0 && r.pages == 0 { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            if missing + pages > 0 {
+                log.notice("search index filled: \(missing, privacy: .public) articles added, \(pages, privacy: .public) downloaded pages read, \(Date().timeIntervalSince(started), privacy: .public) s")
+            }
+        }
+    }
+
+    /// ⌘F: find in the open article; with none open, search all articles.
+    func findInArticle() {
+        paletteOpen = false
+        if current != nil, detail == .article, !searchOpen { ArticleFind.shared.open() } else { searchOpen = true }
     }
 
     private func handleKey(_ e: NSEvent) -> Bool {
@@ -1710,6 +1989,7 @@ final class AppModel {
             if addFeedOpen { addFeedOpen = false; return true }
             if resetOpen { resetOpen = false; return true }
             if collectionSheet != nil { collectionSheet = nil; return true }
+            if ArticleFind.shared.isOpen, !searchOpen, !paletteOpen { ArticleFind.shared.close(); return true }
             if searchOpen {
                 if !searchDraft.isEmpty { searchDraft = "" } else { searchOpen = false }
                 return true
@@ -1720,7 +2000,9 @@ final class AppModel {
             if readerFocused { readerFocused = false; return true }
             if searching { search = ""; return true }
             // From an article back to the feed's home page.
-            if case .feed(let id) = selection, detail == .article { openFeed(id); return true }
+            if case .feed(let id) = selection, detail == .article, current != nil { openFeed(id); return true }
+            // Otherwise Esc closes the article.
+            if detail == .article, current != nil { closeArticle(); return true }
             return false
         }
         // Leave typing alone.
@@ -1729,8 +2011,14 @@ final class AppModel {
         if NSApp.keyWindow?.attachedSheet != nil || settingsOpen || onboardingOpen || paletteOpen || searchOpen || collectionSheet != nil || addFeedOpen || smartEditor != nil || tagSheetForArticle { return false }
         // ⌘Z right after deleting articles or removing feeds puts them back.
         if mods == .command, e.charactersIgnoringModifiers == "z", !lastDeleted.isEmpty || !lastRemoved.isEmpty { undoLast(); return true }
-        // ⌘[ from an article opened in the brief goes back to the brief.
-        if mods == .command, e.charactersIgnoringModifiers == "[", canReturnToBrief { returnToBrief(); return true }
+        // Back and forward through where you've been, like a browser.
+        if mods == .command, e.charactersIgnoringModifiers == "[" { goBack(); return true }
+        if mods == .command, e.charactersIgnoringModifiers == "]" { goForward(); return true }
+        // ⌥← / ⌥→ in a brief: the day before, the day after.
+        if mods == .option, let a = current, isBrief(a), detail == .article {
+            if e.keyCode == 123 { showAdjacentBrief(-1); return true }
+            if e.keyCode == 124 { showAdjacentBrief(1); return true }
+        }
         let inReader = (readerFocused || readingMode) && detail == .article && current != nil && !showingWeb
         // ⌫ in the list deletes the selected article.
         if !inReader, !readingMode, mods.isDisjoint(with: [.command, .control, .option]), e.keyCode == 51 || e.keyCode == 117,

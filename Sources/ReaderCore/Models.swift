@@ -216,3 +216,13 @@ public enum TimeWindow: String, CaseIterable, Hashable, Sendable, Codable {
         return date >= s
     }
 }
+
+extension TimeWindow {
+    /// The narrowing offered above feeds, collections and Smart Feeds; none picked is everything.
+    public static let scopes: [TimeWindow] = [.today, .week, .month]
+
+    /// The scope after a click on `picked`: the one that's on lets go, back to everything.
+    public func toggled(_ picked: TimeWindow) -> TimeWindow {
+        picked == self || !Self.scopes.contains(picked) ? .all : picked
+    }
+}

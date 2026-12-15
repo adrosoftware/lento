@@ -4,6 +4,7 @@
 
 import SwiftUI
 import ReaderCore
+import Storage
 
 /// ⌘K search: a small window over the app, like the ⌘P palette. Results come as you type (the
 /// library's full-text index); Return opens one, ⌘Return opens its original page, "Show all"
@@ -13,7 +14,9 @@ struct SearchModal: View {
     @Environment(\.theme) var t
     /// Kept on the model so Esc can clear it before closing the window.
     var query: String { get { model.searchDraft } nonmutating set { model.searchDraft = newValue } }
-    @State var results: [ArticleSummary] = []
+    @State var results: [FeedStore.SearchHit] = []
+    /// Look in titles only, or anywhere (titles, text, author, feed).
+    @AppStorage("searchTitlesOnly") var titlesOnly = false
     @State var index = 0
     @FocusState var focused: Bool
 
@@ -42,6 +45,11 @@ struct SearchModal: View {
                 }
             }
             .padding(.horizontal, t.s(18)).padding(.vertical, t.s(15))
+            HStack(spacing: Tok.Space.s2) {
+                Segmented(options: [(false, "Anywhere"), (true, "In titles")], value: $titlesOnly)
+                Spacer()
+            }
+            .padding(.horizontal, t.s(18)).padding(.bottom, t.s(10))
             Rectangle().fill(t.p.hairline).frame(height: 1)
 
             if trimmed.isEmpty {
@@ -74,18 +82,22 @@ struct SearchModal: View {
                 if !focused { focused = true }
             }
         }
-        .task(id: trimmed) {
+        .task(id: "\(titlesOnly) \(trimmed)") {
             index = 0
             guard !trimmed.isEmpty else { results = []; return }
-            try? await Task.sleep(for: .milliseconds(90))
+            try? await Task.sleep(for: .milliseconds(60))
             if Task.isCancelled { return }
-            results = model.store.articles(ArticleQuery(source: .all, window: .all, search: trimmed, limit: 30))
+            // Off the main thread: a big library's index is read while the window stays responsive.
+            let store = model.store, q = trimmed, titles = titlesOnly
+            let found = await Task.detached(priority: .userInitiated) { store.searchArticles(q, titleOnly: titles) }.value
+            if Task.isCancelled { return }
+            results = found
         }
     }
 
     @ViewBuilder var recents: some View {
         if model.recentSearches.isEmpty {
-            Text("Search titles and text of every article you have, read or not.")
+            Text("Search titles, text, authors and feeds of every article you have, read or not. Use \"quotes\" for a phrase.")
                 .font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, t.s(20)).padding(.vertical, t.s(16))
         } else {
@@ -111,8 +123,8 @@ struct SearchModal: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(Array(results.enumerated()), id: \.element.id) { i, a in
-                        SearchResultRow(article: a, feed: model.feed(a.feedID), terms: terms, on: i == index)
+                    ForEach(Array(results.enumerated()), id: \.element.id) { i, hit in
+                        SearchResultRow(article: hit.article, snippet: hit.snippet, feed: model.feed(hit.article.feedID), terms: terms, on: i == index)
                             .contentShape(Rectangle())
                             .onTapGesture { index = i; choose(i) }
                             .id(i)
@@ -131,7 +143,7 @@ struct SearchModal: View {
             return
         }
         model.rememberSearch(trimmed)
-        let pick = results.indices.contains(i) ? results[i] : nil
+        let pick = results.indices.contains(i) ? results[i].article : nil
         if original, let u = pick?.url.flatMap(URL.init(string:)) {
             NSWorkspace.shared.open(u)
             model.searchOpen = false
@@ -148,6 +160,7 @@ struct SearchModal: View {
 struct SearchResultRow: View {
     @Environment(\.theme) var t
     let article: ArticleSummary
+    var snippet: String = ""
     let feed: Feed?
     let terms: [String]
     let on: Bool
@@ -164,7 +177,10 @@ struct SearchResultRow: View {
                     Text(article.date.shortRelative).font(t.font(Tok.Typo.rowMeta)).foregroundStyle(t.p.textFaint).monospacedDigit()
                 }
                 Text(article.feedTitle).font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint).lineLimit(1)
-                if !article.preview.isEmpty {
+                // Where the words are in the text (the index's own snippet), else the article's opening.
+                if snippet.contains("\u{1}") {
+                    Text(marked(snippet)).font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textMuted).lineLimit(2)
+                } else if !article.preview.isEmpty {
                     Text(highlighted(article.preview, terms: terms, tint: t.p.accentSoft))
                         .font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textMuted).lineLimit(1)
                 }
@@ -172,6 +188,17 @@ struct SearchResultRow: View {
         }
         .padding(.horizontal, t.s(10)).padding(.vertical, t.s(8))
         .background(on ? t.p.bgActive : Color.clear, in: RoundedRectangle(cornerRadius: Tok.Radius.inset))
+    }
+
+    /// The snippet with its matched words highlighted (they come between \u{1} and \u{2}).
+    func marked(_ s: String) -> AttributedString {
+        var out = AttributedString()
+        for (i, part) in s.replacingOccurrences(of: "\u{2}", with: "\u{1}").split(separator: "\u{1}", omittingEmptySubsequences: false).enumerated() {
+            var a = AttributedString(String(part).replacingOccurrences(of: "\n", with: " "))
+            if i % 2 == 1 { a.backgroundColor = t.p.accentSoft; a.foregroundColor = t.p.text }
+            out.append(a)
+        }
+        return out
     }
 }
 

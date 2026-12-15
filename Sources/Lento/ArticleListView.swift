@@ -12,6 +12,7 @@ struct ArticleListView: View {
 
     var showsScope: Bool {
         if case .window = model.selection { return false }
+        if model.selection == .brief { return false }
         return !model.showsCalendar
     }
 

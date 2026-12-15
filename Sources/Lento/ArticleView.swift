@@ -82,7 +82,7 @@ struct ArticleBody: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: t.s(size * 0.9)) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
-                block(b)
+                block(b, at: positions[i])
                     // Listen marks the paragraph it is reading with a quiet bar in the margin. The
                     // mark watches Listen on its own, so the article's text isn't rebuilt each time.
                     .overlay(alignment: .leading) { ListenMark(index: positions[i]) }
@@ -110,11 +110,13 @@ struct ArticleBody: View, Equatable {
 
     /// Text with its links styled as links (accent, a light underline) and tagged so `LinkHover`
     /// can show the pointing hand over them.
-    func rich(_ i: Inline) -> Text {
-        guard i.text.runs.contains(where: { $0.link != nil }) else { return Text(i.text) }
+    func rich(_ i: Inline, key: String = "") -> Text {
+        // Find in article marks its matches (only while the find bar is open).
+        let text = key.isEmpty ? i.text : find.marked(i.text, key: key, soft: findSoft, strong: findStrong)
+        guard text.runs.contains(where: { $0.link != nil }) else { return Text(text) }
         var out = Text(verbatim: "")
-        for run in i.text.runs {
-            var piece = AttributedString(i.text[run.range])
+        for run in text.runs {
+            var piece = AttributedString(text[run.range])
             if let url = run.link {
                 piece.foregroundColor = t.p.accent
                 piece.underlineStyle = Text.LineStyle(pattern: .solid, color: t.p.accent.opacity(0.45))
@@ -126,34 +128,38 @@ struct ArticleBody: View, Equatable {
         return out
     }
 
-    @ViewBuilder func block(_ b: ContentBlock) -> some View {
+    var find: ArticleFind { ArticleFind.shared }
+    var findSoft: Color { Color.yellow.opacity(0.35) }
+    var findStrong: Color { Color.orange.opacity(0.75) }
+
+    @ViewBuilder func block(_ b: ContentBlock, at pos: Int) -> some View {
         switch b {
         case .heading(let s, let level):
-            rich(s).font(headingFont(level)).foregroundStyle(t.p.text).lineSpacing(t.s(2))
+            rich(s, key: "\(pos)").font(headingFont(level)).foregroundStyle(t.p.text).lineSpacing(t.s(2))
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let s):
-            rich(s).font(bodyFont).lineSpacing(leading).foregroundStyle(t.p.text)
+            rich(s, key: "\(pos)").font(bodyFont).lineSpacing(leading).foregroundStyle(t.p.text)
                 .fixedSize(horizontal: false, vertical: true).modifier(LinkHover())
         case .quote(let s):
-            rich(s).font(bodyFont).lineSpacing(leading).foregroundStyle(t.p.textMuted).modifier(LinkHover())
+            rich(s, key: "\(pos)").font(bodyFont).lineSpacing(leading).foregroundStyle(t.p.textMuted).modifier(LinkHover())
                 .padding(.leading, t.s(size * 0.9))
                 .overlay(alignment: .leading) { Rectangle().fill(t.p.borderStrong).frame(width: 2) }
         case .listItem(let s, let number):
             HStack(alignment: .firstTextBaseline, spacing: t.s(size * 0.5)) {
                 Text(number.map { "\($0)." } ?? "•").font(bodyFont).monospacedDigit().foregroundStyle(t.p.textFaint)
                     .frame(width: t.s(size * 1.3), alignment: .trailing)
-                rich(s).font(bodyFont).lineSpacing(leading).foregroundStyle(t.p.text).modifier(LinkHover())
+                rich(s, key: "\(pos)").font(bodyFont).lineSpacing(leading).foregroundStyle(t.p.text).modifier(LinkHover())
             }
             .padding(.top, -t.s(size * 0.45))   // list items sit closer together than paragraphs
         case .caption(let s):
-            rich(s).font(t.font(size - 5)).foregroundStyle(t.p.textFaint).lineSpacing(t.s(2)).modifier(LinkHover())
+            rich(s, key: "\(pos)").font(t.font(size - 5)).foregroundStyle(t.p.textFaint).lineSpacing(t.s(2)).modifier(LinkHover())
                 .multilineTextAlignment(.center).frame(maxWidth: .infinity, alignment: .center)
                 .padding(.horizontal, t.s(size)).padding(.top, -t.s(size * 0.5))
         case .rule:
             Rectangle().fill(t.p.border).frame(width: t.s(48), height: 1).frame(maxWidth: .infinity).padding(.vertical, t.s(size * 0.4))
         case .code(let s):
             ScrollView(.horizontal, showsIndicators: true) {
-                Text(s).font(.system(size: t.s(size - 5), design: .monospaced)).foregroundStyle(t.p.text)
+                Text(find.marked(s, key: "\(pos)", soft: findSoft, strong: findStrong)).font(.system(size: t.s(size - 5), design: .monospaced)).foregroundStyle(t.p.text)
                     .lineSpacing(t.s(3)).fixedSize().padding(Tok.Space.s3)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -171,8 +177,8 @@ struct ArticleBody: View, Equatable {
                 Grid(alignment: .leading, horizontalSpacing: t.s(size * 0.9), verticalSpacing: t.s(size * 0.35)) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
                         GridRow {
-                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                rich(cell).font(t.font(size - 3, header && r == 0 ? .semibold : .regular))
+                            ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
+                                rich(cell, key: "\(pos).\(r).\(c)").font(t.font(size - 3, header && r == 0 ? .semibold : .regular))
                                     .foregroundStyle(header && r == 0 ? t.p.text : t.p.textMuted)
                                     .frame(maxWidth: t.s(260), alignment: .leading)
                             }
@@ -213,7 +219,8 @@ struct ArticleHeader: View {
                     Text(feed?.displayTitle ?? article.feedTitle).font(t.font(Tok.Typo.small, .medium)).foregroundStyle(t.p.textMuted)
                 }
             }.buttonStyle(.plain).help("Open feed page").linkCursor()
-            Text(article.title.isEmpty ? "Untitled" : article.title)
+            Text(ArticleFind.shared.marked(article.title.isEmpty ? "Untitled" : article.title, key: "t",
+                                           soft: Color.yellow.opacity(0.35), strong: Color.orange.opacity(0.75)))
                 .font(t.serif(Tok.Typo.articleTitle, .bold)).foregroundStyle(t.p.text)
                 .lineSpacing(t.s(2)).textSelection(.enabled)
                 .padding(.top, Tok.Space.s3)
@@ -395,6 +402,7 @@ struct ArticleView: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
+            if ArticleFind.shared.isOpen { FindBar() }
             if model.showingWeb, let u = article.originalURL {
                 WebArticleView(url: u)
             } else {
@@ -484,6 +492,7 @@ struct ArticleView: View {
             .modifier(StickyTitle(article: article, titleBottom: titleBottom))
             // Listen keeps the paragraph it reads in view, a third of the way down.
             .background { ListenFollower(proxy: proxy, articleID: article.id) }
+            .background { FindFollower(proxy: proxy, article: article, blocks: bodyBlocks(b)) }
         }
     }
 

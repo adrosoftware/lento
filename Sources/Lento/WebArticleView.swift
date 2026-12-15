@@ -19,6 +19,7 @@ struct WebArticleView: NSViewRepresentable {
         web.allowsBackForwardNavigationGestures = true
         web.load(URLRequest(url: url))
         context.coordinator.loaded = url
+        ArticleFind.shared.webView = web
         return web
     }
 
@@ -26,6 +27,10 @@ struct WebArticleView: NSViewRepresentable {
         guard context.coordinator.loaded != url else { return }
         context.coordinator.loaded = url
         web.load(URLRequest(url: url))
+    }
+
+    static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
+        if ArticleFind.shared.webView === web { ArticleFind.shared.webView = nil }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }

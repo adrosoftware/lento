@@ -122,6 +122,11 @@ struct RootView: View {
                         Button("Get Voices") { Voices.openVoiceSettings(); model.toast = nil }.buttonStyle(.plain)
                             .font(t.font(Tok.Typo.control, .semibold)).foregroundStyle(t.p.accent)
                     }
+                    Button { model.toast = nil } label: {
+                        Image(systemName: "xmark").font(.system(size: t.s(10), weight: .semibold)).foregroundStyle(t.p.textFaint)
+                            .frame(width: t.s(16), height: t.s(16)).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help("Dismiss")
                 }
                 .padding(.horizontal, t.s(14)).padding(.vertical, t.s(9))
                 .background(t.p.bgElev, in: RoundedRectangle(cornerRadius: Tok.Radius.surface))
@@ -188,6 +193,7 @@ struct RootView: View {
                 // Lento's own entry: today's brief (with its bar), or a past day's.
                 VStack(spacing: 0) {
                     let today = a.id == model.todayBriefID
+                    BriefDayBar()
                     if today && a.content.isEmpty {
                         BriefStart()
                     } else {
@@ -197,10 +203,7 @@ struct RootView: View {
                 }
                 .environment(\.openURL, OpenURLAction { url in model.openLentoURL(url) ? .handled : .systemAction })
             } else if let a = model.current {
-                VStack(spacing: 0) {
-                    if model.canReturnToBrief { BriefReturnBar() }
-                    ArticleView(article: a)
-                }
+                ArticleView(article: a)
             } else if model.feeds.isEmpty {
                 // The list already explains what to do; keep the reader quiet.
                 t.p.bg
@@ -328,6 +331,16 @@ enum ScreenshotSupport {
                 if let f = model.feeds.first(where: { $0.url.contains(want) }) ?? model.feeds.first {
                     model.selection = .feed(f.id); model.detail = .feed(f.id)
                     if screen == "feedsettings" { model.feedSettingsFor = f.id }
+                }
+            case "brief":
+                // -LentoScreen brief: Today so far, today's brief open (-LentoBriefDay previous: the day
+                // before, then -LentoBriefBack YES goes back with ⌘[).
+                model.selection = .brief
+                if Launch.string("LentoBriefDay") == "previous" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { model.showAdjacentBrief(-1) }
+                    if UserDefaults.standard.bool(forKey: "LentoBriefBack") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { model.goBack() }
+                    }
                 }
             case "calendar":
                 model.selection = .calendar

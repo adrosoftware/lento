@@ -33,11 +33,13 @@ struct Segmented<T: Hashable>: View {
     }
 }
 
-/// The Today / Week / Month / Year / All bar shown above lists.
+/// Today / Week / Month above a feed, collection or Smart Feed: an optional narrowing. None picked
+/// shows everything; picking the one that's on again lets it go.
 struct ScopeBar: View {
     @Binding var scope: TimeWindow
     var body: some View {
-        Segmented(options: TimeWindow.allCases.map { ($0, $0.shortLabel) }, value: $scope)
+        Segmented(options: TimeWindow.scopes.map { ($0, $0.shortLabel) },
+                  value: Binding(get: { scope }, set: { scope = scope.toggled($0) }))
     }
 }
 

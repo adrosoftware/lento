@@ -18,6 +18,13 @@ struct SidebarView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: t.s(14)) {
                     VStack(alignment: .leading, spacing: 1) {
+                        // The day's brief has its own row while AI is on.
+                        if model.briefAvailable {
+                            let n = model.unreadBriefs
+                            row("Today so far", icon: "sparkles", selected: model.selection == .brief, trailing: n > 0 ? "\(n)" : nil) {
+                                if model.selection == .brief { model.showBriefAgain() } else { model.selection = .brief }
+                            }
+                        }
                         // This year left the sidebar: the Calendar covers any day of it.
                         ForEach([TimeWindow.today, .week, .month], id: \.self) { w in
                             row(w.label, icon: SidebarIcons.window(w), selected: model.selection == .window(w)) { model.selection = .window(w) }

@@ -17,9 +17,10 @@ struct BriefBar: View {
                 Image(systemName: "sparkle").font(.system(size: t.s(11), weight: .semibold)).foregroundStyle(t.p.accent)
                 if model.briefWorking {
                     ProgressView().controlSize(.small)
-                    Text(model.prefs.aiConfig?.kind == .ollama ? "Updating… a local model can take a few minutes." : "Updating…")
+                    Text(model.briefProgress ?? (model.prefs.aiConfig?.kind == .ollama ? "Updating… a local model can take a few minutes." : "Updating…"))
                 } else if let b = model.brief, !b.isEmpty {
                     Text("Updated \(b.updatedAt.formatted(date: .omitted, time: .shortened))")
+                    Text("·"); Text(b.seen.count == 1 ? "from 1 article published today" : "from \(b.seen.count) articles published today")
                     if model.briefPending > 0 {
                         Text("·"); Text(model.briefPending == 1 ? "1 new article since" : "\(model.briefPending) new articles since")
                     }
@@ -28,6 +29,9 @@ struct BriefBar: View {
                 }
                 Spacer()
                 if model.brief?.isEmpty == false {
+                    PillButton(title: "Rewrite", quiet: true) { Task { await model.updateBrief(force: true, fresh: true) } }
+                        .disabled(model.briefWorking)
+                        .help("Write today's brief again from every article published today")
                     PillButton(title: "Update", quiet: true) { Task { await model.updateBrief(force: true) } }
                         .disabled(model.briefWorking || model.briefPending == 0)
                 }
@@ -85,21 +89,36 @@ struct BriefStart: View {
     }
 }
 
-/// Above an article opened from the brief: the way back.
-struct BriefReturnBar: View {
+/// Above every brief: the day before and the day after (⌥← / ⌥→).
+struct BriefDayBar: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var t
 
     var body: some View {
-        HStack {
-            Button { model.returnToBrief() } label: {
-                Label("Today so far", systemImage: "chevron.left").font(t.font(Tok.Typo.small))
-            }
-            .buttonStyle(.plain).foregroundStyle(t.p.accent)
-            .help("Back to the brief (⌘[)")
-            .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+        let older = model.adjacentBrief(-1), newer = model.adjacentBrief(1)
+        HStack(spacing: t.s(6)) {
+            step(older, label: older?.title ?? "Previous day", symbol: "chevron.left", leading: true) { model.showAdjacentBrief(-1) }
+                .help("The day before (⌥←)")
             Spacer()
+            step(newer, label: newer?.title ?? "Next day", symbol: "chevron.right", leading: false) { model.showAdjacentBrief(1) }
+                .help("The day after (⌥→)")
         }
-        .padding(.horizontal, Tok.Space.s5).padding(.vertical, Tok.Space.s2)
+        .font(t.font(Tok.Typo.small))
+        .padding(.horizontal, t.s(20)).padding(.vertical, t.s(6))
+    }
+
+    func step(_ target: ArticleSummary?, label: String, symbol: String, leading: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: t.s(4)) {
+                if leading { Image(systemName: symbol).font(.system(size: t.s(10), weight: .semibold)) }
+                Text(label).lineLimit(1)
+                if !leading { Image(systemName: symbol).font(.system(size: t.s(10), weight: .semibold)) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(target == nil ? t.p.textFaint.opacity(0.5) : t.p.textMuted)
+        .disabled(target == nil)
+        .linkCursor()
     }
 }

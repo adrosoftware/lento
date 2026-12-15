@@ -115,6 +115,14 @@ struct ReaderBar: View {
     var body: some View {
         let a = model.detail == .article ? model.current : nil
         HStack(spacing: Tok.Space.s1) {
+            // Back and forward through where you've been (⌘[ / ⌘]), and closing the article (Esc).
+            ToolIcon(symbol: "chevron.left", help: "Back (⌘[)") { model.goBack() }
+                .opacity(model.canGoBack ? 1 : 0.35).disabled(!model.canGoBack)
+            ToolIcon(symbol: "chevron.right", help: "Forward (⌘])") { model.goForward() }
+                .opacity(model.canGoForward ? 1 : 0.35).disabled(!model.canGoForward)
+            if model.current != nil, model.detail == .article {
+                ToolIcon(symbol: "xmark", help: "Close Article (Esc)") { model.closeArticle() }
+            }
             Spacer(minLength: Tok.Space.s4)
             if let a {
                 // One evenly spaced row: view switch | marks | sharing | more.

@@ -58,7 +58,7 @@ public final class FeedStore: @unchecked Sendable {
               feed_id INTEGER NOT NULL REFERENCES feeds(id) ON DELETE CASCADE, day INTEGER NOT NULL,
               received INTEGER NOT NULL DEFAULT 0, opened INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(feed_id, day));
             CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
-              title, body, tokenize = 'unicode61 remove_diacritics 2');
+              title, body, meta, tokenize = 'unicode61 remove_diacritics 2');
             CREATE TRIGGER IF NOT EXISTS articles_fts_delete AFTER DELETE ON articles BEGIN
               DELETE FROM articles_fts WHERE rowid = old.id;
             END;
@@ -194,6 +194,27 @@ public final class FeedStore: @unchecked Sendable {
             // v16: a short digest of each article the brief reads, written once and kept here.
             try db.execute("CREATE TABLE IF NOT EXISTS brief_digests(article_id INTEGER PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE, text TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL)")
             db.userVersion = 16
+        }
+        if db.userVersion < 17 {
+            // v17: small models sometimes copied the old prompt's example digest (a central bank
+            // rate rise) for a real article; those digests are written again.
+            try db.execute("DELETE FROM brief_digests WHERE text LIKE '%main rate to 4.5%'")
+            db.userVersion = 17
+        }
+        if db.userVersion < 18 {
+            // v18: search covers the author and feed name too (a third column). The index is copied
+            // over as it is; articles missing from it are added by `fillSearchIndex()` later.
+            try db.execute("""
+                CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts_v18 USING fts5(title, body, meta, tokenize = 'unicode61 remove_diacritics 2');
+                INSERT INTO articles_fts_v18(rowid, title, body, meta)
+                  SELECT x.rowid, x.title, x.body, TRIM(COALESCE(a.author, '') || ' ' || COALESCE(NULLIF(f.title, ''), f.url, ''))
+                  FROM articles_fts x JOIN articles a ON a.id = x.rowid JOIN feeds f ON f.id = a.feed_id;
+                DROP TABLE articles_fts;
+                ALTER TABLE articles_fts_v18 RENAME TO articles_fts;
+                CREATE TABLE IF NOT EXISTS search_fill(article_id INTEGER PRIMARY KEY);
+                INSERT OR IGNORE INTO search_fill SELECT id FROM articles WHERE full_content IS NOT NULL;
+                """)
+            db.userVersion = 18
         }
     }
 
@@ -489,7 +510,7 @@ public final class FeedStore: @unchecked Sendable {
                 try db.execute("UPDATE articles SET title = ?, content = ?, preview = ?, word_count = ?, received_at = ?, published_at = ?\(unread ? ", read = 0" : "") WHERE id = ?",
                                title, html, preview, plain.split(whereSeparator: \.isWhitespace).count, at, at, id)
                 try db.execute("DELETE FROM articles_fts WHERE rowid = ?", id)
-                try db.execute("INSERT INTO articles_fts(rowid, title, body) VALUES (?, ?, ?)", id, title, plain)
+                try db.execute(Self.ftsInsert, id, title, plain, id)
                 return id
             }
             try db.execute("""
@@ -497,7 +518,7 @@ public final class FeedStore: @unchecked Sendable {
                 VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, ?)
                 """, f, guid, title, preview, html, at, at, plain.split(whereSeparator: \.isWhitespace).count, unread ? 0 : 1)
             let id = db.lastInsertID
-            try db.execute("INSERT INTO articles_fts(rowid, title, body) VALUES (?, ?, ?)", id, title, plain)
+            try db.execute(Self.ftsInsert, id, title, plain, id)
             return id
         }
     }
@@ -536,6 +557,17 @@ public final class FeedStore: @unchecked Sendable {
             if let id = r.int("id") { out[id] = (r.string("title") ?? "", r.string("feed") ?? "") }
         }
         return out
+    }
+
+    /// The brief's articles with their dates, for the list at its end (articles that are gone are left out).
+    public func briefSourceDetails(_ ids: [Int64]) -> [DailyBrief.SourceDetail] {
+        guard !ids.isEmpty else { return [] }
+        let list = Set(ids).map(String.init).joined(separator: ",")
+        let sql = "SELECT a.id, a.title, a.published_at, a.received_at, COALESCE(NULLIF(f.title, ''), f.url) AS feed FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id IN (\(list))"
+        return ((try? db.query(sql)) ?? []).compactMap { r in
+            guard let id = r.int("id"), let p = r.date("published_at"), let rc = r.date("received_at") else { return nil }
+            return DailyBrief.SourceDetail(id: id, title: r.string("title") ?? "", feed: r.string("feed") ?? "", published: p, received: rc)
+        }
     }
 
     /// Feed names for the brief's source chips (articles that are gone are left out).
@@ -581,19 +613,21 @@ public final class FeedStore: @unchecked Sendable {
 
     /// Articles received since `start`, not muted, from feeds still subscribed; only these
     /// collections when given.
+    /// Today's articles for the brief: published since `start` (the Today list's rule), newest first.
     public func briefCandidates(since start: Date, collections: [Int64] = [], skipRead: Bool = false) -> [DailyBrief.Item] {
         var sql = """
-            SELECT a.id, a.title, a.preview, a.received_at, COALESCE(NULLIF(f.title, ''), f.url) AS feed
+            SELECT a.id, a.title, a.preview, a.received_at, a.published_at, COALESCE(NULLIF(f.title, ''), f.url) AS feed
             FROM articles a JOIN feeds f ON f.id = a.feed_id
-            WHERE a.received_at >= ? AND a.muted = 0 AND f.removed_at IS NULL AND f.kind = 0
+            WHERE a.published_at >= ? AND a.muted = 0 AND f.removed_at IS NULL AND f.kind = 0
             """
         if !collections.isEmpty { sql += " AND f.collection_id IN (\(collections.map(String.init).joined(separator: ",")))" }
         if skipRead { sql += " AND a.read = 0" }
-        sql += " ORDER BY a.received_at DESC LIMIT 400"
+        sql += " ORDER BY a.published_at DESC LIMIT 400"
         return ((try? db.query(sql, start)) ?? []).compactMap { r in
             guard let id = r.int("id") else { return nil }
             return DailyBrief.Item(id: id, title: r.string("title") ?? "", feed: r.string("feed") ?? "",
-                                   preview: r.string("preview") ?? "", received: r.date("received_at") ?? start)
+                                   preview: r.string("preview") ?? "", received: r.date("received_at") ?? start,
+                                   published: r.date("published_at"))
         }
     }
 
@@ -677,7 +711,7 @@ public final class FeedStore: @unchecked Sendable {
                     let id = db.lastInsertID
                     let a = try db.query("SELECT title, content, full_content FROM articles WHERE id = ?", id).first
                     let body = HTML.plainText(a?.string("full_content") ?? a?.string("content") ?? "")
-                    try db.execute("INSERT INTO articles_fts(rowid, title, body) VALUES (?, ?, ?)", id, a?.string("title") ?? "", body)
+                    try db.execute(Self.ftsInsert, id, a?.string("title") ?? "", body, id)
                     out.append(id)
                 }
                 try db.execute("DELETE FROM tombstones WHERE feed_id = ? AND guid = ?", feed, guid)
@@ -746,7 +780,7 @@ public final class FeedStore: @unchecked Sendable {
                 try db.execute("UPDATE articles SET content = ?, preview = ?, word_count = ?, enclosure_url = ?, enclosure_type = ? WHERE id = ?",
                                e.it.content, e.preview, e.words, e.it.enclosureURL, e.it.enclosureType, e.id)
                 try db.execute("DELETE FROM articles_fts WHERE rowid = ?", e.id)
-                try db.execute("INSERT INTO articles_fts(rowid, title, body) VALUES (?, ?, ?)", e.id, e.title, e.plain)
+                try db.execute(Self.ftsInsert, e.id, e.title, e.plain, e.id)
             }
             for g in stillListed {
                 try db.execute("UPDATE tombstones SET last_seen_at = ? WHERE feed_id = ? AND guid = ? AND by_reader = 1", now, feedID, g)
@@ -760,8 +794,8 @@ public final class FeedStore: @unchecked Sendable {
                     """, feedID, it.guid, it.url, it.title, it.author, n.preview, it.content, n.date, now,
                     it.enclosureURL, it.enclosureType, n.words, n.thumb)
                 if c > 0 {
-                    try db.execute("INSERT INTO articles_fts(rowid, title, body) VALUES (?, ?, ?)",
-                                   db.lastInsertID, it.title, n.plain)
+                    let id = db.lastInsertID
+                    try db.execute(Self.ftsInsert, id, it.title, n.plain, id)
                 }
                 added += c
             }
@@ -927,10 +961,25 @@ public final class FeedStore: @unchecked Sendable {
     }
 
     /// Turn free text into a safe FTS5 query: every word must match, as a prefix.
+    /// An article in the search index: its title, its text, and its author and feed name.
+    static let ftsInsert = """
+        INSERT INTO articles_fts(rowid, title, body, meta)
+        SELECT ?, ?, ?, TRIM(COALESCE(a.author, '') || ' ' || COALESCE(NULLIF(f.title, ''), f.url, ''))
+        FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id = ?
+        """
+
+    /// The search as FTS5 understands it: each word matches words starting with it ("lan" finds
+    /// "language"), and words "in quotes" match as a phrase.
     public static func ftsQuery(_ raw: String) -> String? {
-        let words = raw.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-        guard !words.isEmpty else { return nil }
-        return words.map { "\"\($0)\"*" }.joined(separator: " ")
+        func words(_ s: Substring) -> [Substring] { s.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) }
+        var parts: [String] = []
+        for (i, piece) in raw.split(separator: "\"", omittingEmptySubsequences: false).enumerated() {
+            let w = words(piece)
+            guard !w.isEmpty else { continue }
+            if i % 2 == 1 { parts.append("\"" + w.joined(separator: " ") + "\"") }   // inside quotes
+            else { parts += w.map { "\"\($0)\"*" } }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     public func article(_ id: Int64) -> Article? {
@@ -1011,6 +1060,64 @@ public final class FeedStore: @unchecked Sendable {
 
     public func setFullContent(_ id: Int64, _ html: String, now: Date = Date()) throws {
         try db.execute("UPDATE articles SET full_content = ?, full_fetched_at = ? WHERE id = ?", html, now, id)
+        // Search finds what the whole page says, not only the feed's excerpt.
+        let plain = HTML.plainText(html)
+        if !plain.isEmpty { try db.execute("UPDATE articles_fts SET body = ? WHERE rowid = ?", plain, id) }
+    }
+
+    /// Put what's missing into the search index, a batch at a time: articles that aren't in it,
+    /// and pages downloaded before search read them. Returns what it did, nothing when done.
+    @discardableResult
+    public func fillSearchIndex(batch: Int = 200) -> (missing: Int, pages: Int) {
+        var missing = 0, pages = 0
+        let gone = (try? db.query("""
+            SELECT a.id, a.title, a.content, a.full_content FROM articles a
+            WHERE NOT EXISTS (SELECT 1 FROM articles_fts x WHERE x.rowid = a.id) LIMIT ?
+            """, batch)) ?? []
+        let fill = (try? db.query("""
+            SELECT a.id, a.full_content FROM search_fill s JOIN articles a ON a.id = s.article_id LIMIT ?
+            """, batch)) ?? []
+        let orphans = (try? db.query("SELECT article_id FROM search_fill s WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = s.article_id) LIMIT ?", batch)) ?? []
+        // The text work is done before taking the writer.
+        let add = gone.compactMap { r -> (Int64, String, String)? in
+            guard let id = r.int("id") else { return nil }
+            return (id, r.string("title") ?? "", HTML.plainText(r.string("full_content") ?? r.string("content") ?? ""))
+        }
+        let refresh = fill.compactMap { r -> (Int64, String)? in
+            guard let id = r.int("id") else { return nil }
+            return (id, HTML.plainText(r.string("full_content") ?? ""))
+        }
+        try? db.transaction {
+            for (id, title, body) in add { try db.execute(Self.ftsInsert, id, title, body, id); missing += 1 }
+            for (id, body) in refresh {
+                if !body.isEmpty { try db.execute("UPDATE articles_fts SET body = ? WHERE rowid = ?", body, id) }
+                try db.execute("DELETE FROM search_fill WHERE article_id = ?", id); pages += 1
+            }
+            for r in orphans { if let id = r.int("article_id") { try db.execute("DELETE FROM search_fill WHERE article_id = ?", id) } }
+        }
+        return (missing, pages)
+    }
+
+    /// A search result: the article, and a few words of its text around the match, the matched
+    /// words between \u{1} and \u{2}.
+    public struct SearchHit: Sendable, Identifiable {
+        public var article: ArticleSummary
+        public var snippet: String
+        public var id: Int64 { article.id }
+    }
+
+    /// ⌘K search: best matches first (a match in the title counts most, then author or feed, then
+    /// the text). `titleOnly` looks in titles alone.
+    public func searchArticles(_ raw: String, titleOnly: Bool = false, limit: Int = 30) -> [SearchHit] {
+        guard let match = Self.ftsQuery(raw) else { return [] }
+        let q = titleOnly ? "title : (\(match))" : match
+        let sql = """
+            SELECT \(Self.summaryColumns), snippet(articles_fts, 1, char(1), char(2), '…', 14) AS snip
+            FROM articles_fts JOIN articles a ON a.id = articles_fts.rowid JOIN feeds f ON f.id = a.feed_id
+            WHERE articles_fts MATCH ? AND a.muted = 0 AND f.removed_at IS NULL
+            ORDER BY bm25(articles_fts, 10.0, 1.0, 4.0), a.published_at DESC LIMIT ?
+            """
+        return ((try? db.query(sql, q, limit)) ?? []).map { SearchHit(article: summary($0), snippet: $0.string("snip") ?? "") }
     }
 
     // MARK: Tags
