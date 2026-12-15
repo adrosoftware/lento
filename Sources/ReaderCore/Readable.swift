@@ -23,7 +23,7 @@ public enum Readable {
     static let link = try! NSRegularExpression(pattern: "<a\\b[^>]*>([\\s\\S]*?)</a>", options: .caseInsensitive)
 
     public static func extract(_ page: String) -> Result {
-        let cleaned = HTML.removeElements(["script", "style", "noscript", "nav", "footer", "aside", "form", "svg", "button", "iframe", "template"], from: page)
+        let cleaned = HTML.removeElements(["script", "style", "nav", "footer", "aside", "form", "svg", "button", "iframe", "template"], from: page)
         let ns = cleaned as NSString
         var candidates: [(range: NSRange, score: Double)] = []
         for m in startTag.matches(in: cleaned, range: NSRange(location: 0, length: ns.length)).prefix(1500) {

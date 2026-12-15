@@ -205,7 +205,7 @@ public enum HTML {
         var links: [URL?] = []
         var lists: [Int?] = []           // nil for <ul>, the running number for <ol>
         var itemNumber: Int?
-        var inPicture = 0
+        var inPicture = 0, noscript = 0
         var pictureSource: String?
         var sup = 0, sub = 0
         var preVerse = false
@@ -283,9 +283,24 @@ public enum HTML {
         tokenize(html) { token in
             switch token {
             case .text(let t):
-                guard skip == 0 else { return }
+                guard skip == 0, noscript == 0 else { return }
                 if pre > 0 { preBuf += t } else { append(decodeEntities(t)) }
-            case .open(let name, let attrs, let selfClosing):
+            case .open(let rawName, let attrs, let selfClosing):
+                // AMP pages use <amp-img> for pictures.
+                let name = rawName == "amp-img" ? "img" : rawName
+                // Lazy-loading pages keep the real picture in <noscript> when the <img> before it has
+                // only a placeholder: read pictures there (nothing else), unless the same one was kept.
+                if name == "noscript", skip == 0, !selfClosing { noscript += 1; return }
+                if noscript > 0 {
+                    guard name == "img", skip == 0 else { return }
+                    let a = attributes(attrs)
+                    if let raw = ImageURL.source(a), let url = ImageURL.resolve(raw, bases: bases), !isTracker(a, url),
+                       !blocks.suffix(2).contains(where: { if case .image(let u, _, _) = $0 { ImageURL.same(u, url) } else { false } }) {
+                        flush()
+                        blocks.append(.image(url: url, alt: a["alt"] ?? "", fallback: ImageURL.rootRetry(raw, bases: bases)))
+                    }
+                    return
+                }
                 if skipTags.contains(name) { if !selfClosing { skip += 1 }; return }
                 guard skip == 0 else { return }
                 switch name {
@@ -350,6 +365,8 @@ public enum HTML {
                     if blockTags.contains(name) { flush() }
                 }
             case .close(let name):
+                if name == "noscript", noscript > 0 { noscript -= 1; return }
+                if noscript > 0 { return }
                 if skipTags.contains(name) || name == "iframe" { skip = max(0, skip - 1); return }
                 guard skip == 0 else { return }
                 switch name {

@@ -73,4 +73,28 @@ import Testing
         let media = ParsedItem(guid: "2", title: "", url: "https://ravenshelf.com/works/a", content: "", imageURL: "/covers/a.jpg")
         #expect(media.thumbnailURL == "https://ravenshelf.com/covers/a.jpg")
     }
+
+    /// Lazy-loading themes keep the real picture in <noscript> when the <img> has only a placeholder.
+    @Test func noscriptPictureIsUsedWhenTheImgHasOnlyAPlaceholder() {
+        let b = HTML.blocks(#"<p>Before</p><img src="data:image/gif;base64,R0lGOD" class="lazy"><noscript><img src="/real.jpg" alt="Real"></noscript><p>After</p>"#, baseURL: post)
+        #expect(b == [.paragraph("Before"), .image(url: "https://adro.rocks/real.jpg", alt: "Real", fallback: nil), .paragraph("After")])
+    }
+
+    @Test func noscriptCopyOfAKeptPictureIsNotRepeated() {
+        let b = HTML.blocks(#"<img data-src="/real.jpg"><noscript><img src="/real.jpg"></noscript><noscript>Turn on JavaScript</noscript>"#, baseURL: post)
+        #expect(b == [.image(url: "https://adro.rocks/real.jpg", alt: "", fallback: nil)])
+    }
+
+    @Test func ampPictures() {
+        let b = HTML.blocks(#"<amp-img src="https://cdn.example/a.jpg" width="1200" height="800" alt="A"></amp-img>"#, baseURL: post)
+        #expect(b == [.image(url: "https://cdn.example/a.jpg", alt: "A", fallback: nil)])
+    }
+
+    @Test func fullPagesKeepNoscriptPictures() {
+        let words = String(repeating: "Plenty of words in a paragraph about the subject at hand. ", count: 8)
+        let page = #"<html><body><article><p>\#(words)</p><img src="data:image/gif;base64,R0lGOD"><noscript><img src="https://adro.rocks/photo.jpg"></noscript><p>\#(words)</p></article></body></html>"#
+        let r = Readable.extract(page)
+        let b = HTML.blocks(r.html, baseURL: post)
+        #expect(b.contains(.image(url: "https://adro.rocks/photo.jpg", alt: "", fallback: nil)))
+    }
 }

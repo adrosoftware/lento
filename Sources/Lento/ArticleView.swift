@@ -331,7 +331,12 @@ struct ArticleImage: View {
         }
         .task(id: url) {
             image = nil; failed = false
-            if let img = await ReaderImages.shared.load(url) { image = img; return }
+            if let img = await ReaderImages.shared.load(url) {
+                // A lead taken from the body can be an icon or a badge: the list's picture is better then.
+                if lead, img.size.width * 2 < 300, let fb = fallback, let big = await ReaderImages.shared.load(fb),
+                   big.size.width > img.size.width { image = big; return }
+                image = img; return
+            }
             if let fb = fallback, let img = await ReaderImages.shared.load(fb) { image = img; return }
             failed = true
         }
