@@ -197,7 +197,10 @@ struct RootView: View {
                 }
                 .environment(\.openURL, OpenURLAction { url in model.openLentoURL(url) ? .handled : .systemAction })
             } else if let a = model.current {
-                ArticleView(article: a)
+                VStack(spacing: 0) {
+                    if model.canReturnToBrief { BriefReturnBar() }
+                    ArticleView(article: a)
+                }
             } else if model.feeds.isEmpty {
                 // The list already explains what to do; keep the reader quiet.
                 t.p.bg

@@ -58,7 +58,7 @@ struct BriefStart: View {
             Text("Today so far").font(t.serif(30, .semibold)).foregroundStyle(t.p.text)
             Text("A short brief of today's articles: the day's main stories in a few plain sentences, where each one comes from, and what's new since the last update. It keeps itself up to date as articles arrive.")
                 .font(t.serif(17)).foregroundStyle(t.p.textMuted).fixedSize(horizontal: false, vertical: true)
-            Text("It sends the titles, feed names and first lines of today's articles to \(model.prefs.aiConfig?.kind.label ?? "your AI"), never whole articles, and after the first time only the ones that are new. Change how often in Settings › AI.")
+            Text("It sends the titles, feed names and opening paragraphs of today's articles to \(model.prefs.aiConfig?.kind.label ?? "your AI"), never whole articles, each article once, and after the first time only the ones that are new. Change how often in Settings › AI.")
                 .font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: t.s(10)) {
                 if model.briefWorking {
@@ -82,5 +82,24 @@ struct BriefStart: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(t.p.bg)
         .task { model.loadBrief() }
+    }
+}
+
+/// Above an article opened from the brief: the way back.
+struct BriefReturnBar: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var t
+
+    var body: some View {
+        HStack {
+            Button { model.returnToBrief() } label: {
+                Label("Today so far", systemImage: "chevron.left").font(t.font(Tok.Typo.small))
+            }
+            .buttonStyle(.plain).foregroundStyle(t.p.accent)
+            .help("Back to the brief (⌘[)")
+            .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+            Spacer()
+        }
+        .padding(.horizontal, Tok.Space.s5).padding(.vertical, Tok.Space.s2)
     }
 }

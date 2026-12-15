@@ -388,7 +388,7 @@ struct AISettings: View {
                     SettingsRow(label: "Priority sort", hint: "Adds Priority to the sort menu. Sends titles, feed names and how often you open each feed, never article text. Newest first stays the default.") {
                         Toggle("", isOn: $model.prefs.aiPriority).toggleStyle(.ps).labelsHidden()
                     }
-                    SettingsRow(label: "Today so far", hint: "A brief of the day at the top of Today, updated as articles arrive. Each update sends only the new articles' titles, feed names and first lines (up to \(DailyBrief.maxItems), about \(DailyBrief.estimatedTokens().formatted()) tokens at most) with the brief so far. Skipped in Low Power Mode unless you ask.") {
+                    SettingsRow(label: "Today so far", hint: "A written summary of the day at the top of Today, updated as articles arrive. Each new article's opening paragraphs are sent once, to write a short digest kept on this Mac; each update then sends the new articles' titles and digests (up to \(DailyBrief.maxItems)) with the brief so far. Skipped in Low Power Mode unless you ask.") {
                         Toggle("", isOn: $model.prefs.aiBrief).toggleStyle(.ps).labelsHidden()
                     }
                     if model.prefs.aiBrief {

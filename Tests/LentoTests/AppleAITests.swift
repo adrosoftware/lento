@@ -64,7 +64,7 @@ import Testing
         func guided(_ shape: AIShape, system: String, prompt: String) async throws -> AIResult? {
             switch shape {
             case .priority: AIResult(text: "1 | 80 | You read most Swift posts\n2 | 20 | Rarely opened", inputTokens: 0, outputTokens: 0, model: "m")
-            case .smartRule, .keyPoints, .brief: AIResult(text: #"{"name":"AI","match":"all","includeRead":true,"conditions":[{"field":"anyText","op":"containsWord","text":"AI"}]}"#,
+            case .smartRule, .keyPoints, .brief, .digests: AIResult(text: #"{"name":"AI","match":"all","includeRead":true,"conditions":[{"field":"anyText","op":"containsWord","text":"AI"}]}"#,
                                       inputTokens: 0, outputTokens: 0, model: "m")
             }
         }

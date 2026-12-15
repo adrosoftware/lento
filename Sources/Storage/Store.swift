@@ -190,6 +190,11 @@ public final class FeedStore: @unchecked Sendable {
             _ = try? db.execute("ALTER TABLE feeds ADD COLUMN kind INTEGER NOT NULL DEFAULT 0")
             db.userVersion = 15
         }
+        if db.userVersion < 16 {
+            // v16: a short digest of each article the brief reads, written once and kept here.
+            try db.execute("CREATE TABLE IF NOT EXISTS brief_digests(article_id INTEGER PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE, text TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL)")
+            db.userVersion = 16
+        }
     }
 
     // MARK: Mutes
@@ -542,6 +547,25 @@ public final class FeedStore: @unchecked Sendable {
             if let id = r.int("id") { out[id] = r.string("feed") ?? "" }
         }
         return out
+    }
+
+    /// The digests already written for these articles.
+    public func briefDigests(_ ids: [Int64]) -> [Int64: String] {
+        guard !ids.isEmpty else { return [:] }
+        let list = Set(ids).map(String.init).joined(separator: ",")
+        var out: [Int64: String] = [:]
+        for r in (try? db.query("SELECT article_id, text FROM brief_digests WHERE article_id IN (\(list))")) ?? [] {
+            if let id = r.int("article_id"), let t = r.string("text"), !t.isEmpty { out[id] = t }
+        }
+        return out
+    }
+
+    public func saveBriefDigests(_ digests: [Int64: String], model: String, at: Date = Date()) throws {
+        for (id, text) in digests {
+            try db.execute("INSERT OR REPLACE INTO brief_digests(article_id, text, model, created_at) VALUES (?, ?, ?, ?)", id, text, model, at)
+        }
+        // A month of digests is plenty, like the briefs.
+        try db.execute("DELETE FROM brief_digests WHERE created_at < ?", at.addingTimeInterval(-31 * 86_400))
     }
 
     public func saveBrief(_ b: DailyBrief.Brief) throws {

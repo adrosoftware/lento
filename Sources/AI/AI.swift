@@ -82,8 +82,10 @@ public enum AIShape: Sendable {
     case smartRule(guidedSystem: String, names: [String])
     /// Key points: `- ` lines.
     case keyPoints
-    /// Today so far: the HEADLINE / THEME / NEW lines DailyBrief reads.
+    /// Today so far: the HEADLINE / OVERVIEW / STORY / NEW lines DailyBrief reads.
     case brief
+    /// Today so far's article digests: `[id] text` lines.
+    case digests
 }
 
 public enum AIPrompts {

@@ -139,6 +139,9 @@ struct AppleProvider: AIProvider {
             case .brief:
                 let r = try await LanguageModelSession(instructions: system).respond(to: prompt, generating: GuidedBrief.self)
                 text = r.content.text
+            case .digests:
+                let r = try await LanguageModelSession(instructions: system).respond(to: prompt, generating: GuidedDigests.self)
+                text = r.content.digests.map { "[\($0.number)] \($0.summary)" }.joined(separator: "\n")
             }
             return AIResult(text: text, inputTokens: (system.count + prompt.count) / 4, outputTokens: text.count / 4, model: "Apple on-device")
         } catch let e as LanguageModelSession.GenerationError {
@@ -181,17 +184,35 @@ struct GuidedPoints {
 
 @available(macOS 26, *)
 @Generable
+struct GuidedDigests {
+    @Guide(description: "One entry for every numbered article")
+    var digests: [GuidedDigest]
+}
+
+@available(macOS 26, *)
+@Generable
+struct GuidedDigest {
+    @Guide(description: "The article's number in brackets")
+    var number: Int
+    @Guide(description: "Two or three plain sentences on what the article says: main point, key facts, names or numbers")
+    var summary: String
+}
+
+@available(macOS 26, *)
+@Generable
 struct GuidedBrief {
     @Guide(description: "One sentence: the day so far")
     var headline: String
-    @Guide(description: "The day's main stories, merged with the brief so far", .count(1...6))
+    @Guide(description: "Three to five sentences on what the day has been about overall")
+    var overview: String
+    @Guide(description: "The day's main stories, merged with the brief so far, most important first", .count(1...6))
     var themes: [GuidedTheme]
-    @Guide(description: "What the new articles add, one short line each; empty for the first brief of the day")
+    @Guide(description: "What the new articles add, one or two sentences each; empty for the first brief of the day", .count(0...3))
     var news: [GuidedNews]
 
     var text: String {
-        var lines = ["HEADLINE: \(headline)"]
-        for t in themes { lines.append("THEME: \(t.title) | \(t.summary) | \(t.articles.map(String.init).joined(separator: ", "))") }
+        var lines = ["HEADLINE: \(headline)", "OVERVIEW: \(overview)"]
+        for t in themes { lines.append("STORY: \(t.title) | \(t.summary) | \(t.articles.map(String.init).joined(separator: ", "))") }
         for n in news { lines.append("NEW: \(n.line) | \(n.articles.map(String.init).joined(separator: ", "))") }
         return lines.joined(separator: "\n")
     }
@@ -200,9 +221,9 @@ struct GuidedBrief {
 @available(macOS 26, *)
 @Generable
 struct GuidedTheme {
-    @Guide(description: "A few words naming the story")
+    @Guide(description: "A few words naming the story's subject, from what the articles are about; never a label like News or Top news")
     var title: String
-    @Guide(description: "One or two plain sentences on what happened")
+    @Guide(description: "Two to four plain sentences: what happened or what the articles say, key facts and numbers, why it matters")
     var summary: String
     @Guide(description: "The numbers in brackets of the articles about it")
     var articles: [Int]
@@ -211,7 +232,7 @@ struct GuidedTheme {
 @available(macOS 26, *)
 @Generable
 struct GuidedNews {
-    @Guide(description: "One short line")
+    @Guide(description: "One or two plain sentences")
     var line: String
     @Guide(description: "The numbers in brackets of the articles it comes from")
     var articles: [Int]

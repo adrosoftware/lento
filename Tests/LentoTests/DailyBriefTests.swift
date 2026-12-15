@@ -31,7 +31,7 @@ import Testing
         let picked = DailyBrief.pick(all, brief: b1, now: later, calendar: cal)
         #expect(picked.map(\.id) == [3])
         let prompt = DailyBrief.prompt(brief: b1, items: picked, now: later)
-        #expect(prompt.contains("THEME: Rates") && prompt.contains("[3] Storm hits coast") && !prompt.contains("[1] Rates rise"))
+        #expect(prompt.contains("STORY: Rates") && prompt.contains("[3] Storm hits coast") && !prompt.contains("[1] Rates rise"))
 
         let a2 = """
             <think>let me see</think>
@@ -140,7 +140,7 @@ import Testing
                                  updates: [.init(at: now, since: now.addingTimeInterval(-3600), lines: [.init(title: "", text: "Winds picked up.", articleIDs: [src])])],
                                  updatedAt: now, coveredUntil: now, seen: [src], model: "qwen3:4b")
         let a = DailyBrief.article(b, sources: s.briefLinkSources([src]))
-        #expect(a.html.contains("<h2>Storm</h2>") && a.html.contains("lento://article/\(src)") && a.html.contains("Since "))
+        #expect(a.html.contains(">Storm</a></h2>") && a.html.contains("lento://article/\(src)") && a.html.contains("Since "))
         let id = try s.writeBriefArticle(day: b.day, title: DailyBrief.title(day: b.day, now: now), html: a.html, plain: a.plain,
                                          preview: a.preview, at: now, unread: true)
         // In the lists and search, never in its own feed list, collections, AI input or the badge.
@@ -164,5 +164,93 @@ import Testing
         try s.deleteBrief(day: b.day)
         #expect(s.article(id) == nil && s.brief(day: b.day) == nil)
         #expect(try s.db.scalarInt("SELECT COUNT(*) FROM tombstones") == 0)
+    }
+}
+
+/// The brief as a written summary: digests of each article first, then an overview and stories.
+@Suite struct BriefSummaryTests {
+    @Test func digestsAreReadAndSentInPlaceOfFirstLines() {
+        let answer = "[4] The council approved 25 km of bike lanes.\n[9] **A poem** about winter light,\nwritten as one long sentence.\n[77] Not sent."
+        let d = DailyBrief.parseDigests(answer, known: [4, 9])
+        #expect(d[4] == "The council approved 25 km of bike lanes.")
+        #expect(d[9] == "A poem about winter light, written as one long sentence.")
+        #expect(d[77] == nil)
+        let now = Date()
+        let item = DailyBrief.Item(id: 4, title: "Bike lanes", feed: "City", preview: "First line", received: now, digest: d[4])
+        let p = DailyBrief.prompt(brief: nil, items: [item], now: now)
+        #expect(p.contains("25 km") && !p.contains("First line"))
+        let src = DailyBrief.digestPrompt([DailyBrief.Source(id: 4, title: "Bike lanes", feed: "City", text: String(repeating: "word ", count: 1000))], characters: 300)
+        #expect(src.count < 400)
+    }
+
+    @Test func overviewAndStoriesInProse() throws {
+        let now = Date()
+        let items = [DailyBrief.Item(id: 1, title: "Rates rise", feed: "Biz", preview: "", received: now),
+                     DailyBrief.Item(id: 2, title: "Stocks slip", feed: "Biz", preview: "", received: now)]
+        let answer = """
+        OVERVIEW: The rate rise set the tone. Markets fell [1].
+        STORY: Interest rates | The bank raised rates to 4.5%. Stocks fell 1% [2]. | 1, 2
+        """
+        let b = try #require(DailyBrief.merge(answer, into: nil, items: items, now: now, model: "m"))
+        #expect(b.overview == "The rate rise set the tone. Markets fell.")
+        #expect(b.headline == "The rate rise set the tone.")
+        #expect(b.themes.first?.text == "The bank raised rates to 4.5%. Stocks fell 1%.")
+        let a = DailyBrief.article(b, sources: [1: ("Rates rise", "Biz"), 2: ("Stocks slip", "Biz")])
+        #expect(a.html.contains("<p>The rate rise set the tone. Markets fell.</p>"))
+        #expect(a.html.contains(#"<h2><a href="lento://article/1">Interest rates</a></h2>"#))
+        #expect(!DailyBrief.system.contains("in news"))
+        // Briefs saved before the overview still load.
+        let old = #"{"day":"2026-12-14","headline":"H","themes":[],"updates":[],"updatedAt":0,"coveredUntil":0,"seen":[],"model":""}"#
+        let decoded = try JSONDecoder().decode(DailyBrief.Brief.self, from: Data(old.utf8))
+        #expect(decoded.overview.isEmpty && decoded.headline == "H")
+    }
+}
+
+@Suite struct BriefOwnFormatTests {
+    @Test func storiesUnderTheirOwnHeadings() throws {
+        let now = Date()
+        let items = [164, 165, 167].map { DailyBrief.Item(id: Int64($0), title: "t", feed: "f", preview: "", received: now) }
+        let answer = """
+        HEADLINE: Rates and a storm.
+        OVERVIEW: The bank raised rates. A storm hit the coast.
+        INTEREST RATES: The central bank increased its main rate by a quarter point to 4.5%. (Articles: 164, 165)
+        WEATHER AND POWER OUTAGES: A winter storm triggered flooding and outages across the coast. (Articles: 167)
+        NEW: All articles for today have been included in this summary.
+        """
+        let b = try #require(DailyBrief.merge(answer, into: nil, items: items, now: now, model: "m"))
+        #expect(b.themes.map(\.title) == ["Interest rates", "Weather and power outages"])
+        #expect(b.themes[0].articleIDs == [164, 165] && b.themes[0].text == "The central bank increased its main rate by a quarter point to 4.5%.")
+    }
+}
+
+@Suite struct BriefFormatRetryTests {
+    @Test func answersThatMissTheFormatAreAskedAgain() {
+        let bullets = "HEADLINE: A rate hike.\n\nSTORY LINES:\n- A central bank rate hike triggered a drop in stocks.\n- A storm caused outages."
+        #expect(!DailyBrief.readable(bullets, known: [1, 2]))
+        let good = "HEADLINE: A rate hike.\nOVERVIEW: Rates rose. Stocks fell.\nSTORY: Interest rates | The bank raised rates. | 1"
+        #expect(DailyBrief.readable(good, known: [1, 2]))
+    }
+}
+
+@Suite struct BriefMarkdownTests {
+    @Test func numberedHeadingsWithProseBelow() throws {
+        let now = Date()
+        let items = [DailyBrief.Item(id: 5, title: "Storm brings heavy rain to the coast", feed: "f", preview: "", received: now,
+                                     digest: "A winter storm dropped rain along the coast, flooding streets."),
+                     DailyBrief.Item(id: 6, title: "Swift 6.3 adds faster builds", feed: "f", preview: "", received: now)]
+        let answer = """
+        Here is a concise summary:
+
+        **1. Weather Impact and Infrastructure Disruptions**
+        A coastal storm brought heavy rain, flooding streets along the coast.
+
+        **2. Technology Updates**
+        Swift 6.3 introduced faster builds.
+        """
+        #expect(DailyBrief.readable(answer, known: [5, 6]))
+        let b = try #require(DailyBrief.merge(answer, into: nil, items: items, now: now, model: "m"))
+        #expect(b.themes.map(\.title) == ["Weather Impact and Infrastructure Disruptions", "Technology Updates"])
+        #expect(b.themes[0].articleIDs == [5])
+        #expect(b.headline == "A coastal storm brought heavy rain, flooding streets along the coast.")
     }
 }

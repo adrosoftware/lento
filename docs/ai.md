@@ -62,7 +62,7 @@ Before the first request, Lento shows you what it is about to send.
 | Key points | The article's title and text (cut at 60,000 characters) |
 | Priority | The names of the feeds you open most, with counts; up to eight titles you read lately; the feed and title of each unread article in the list |
 | Describe a Smart Feed | Your sentence, and the names of your feeds, collections and tags |
-| Today so far | The brief so far, and for each article that arrived since the last update (up to 40): its title, feed name and first 240 characters |
+| Today so far | Once per article, when it first goes into a brief: its title, feed name and opening (up to 2,000 characters; 1,000 for Apple Intelligence), to write a two- or three-sentence digest kept on your Mac. Then, for each update: the brief so far and the new articles' titles, feed names and digests (up to 40) |
 
 Nothing else: not your library, not your reading history beyond the above, not who you are. What the
 provider does with requests is set by your account with them.
@@ -70,10 +70,18 @@ provider does with requests is set by your account with them.
 ## Today so far
 
 Today so far is an entry of its own at the top of Today, marked with Lento's sparkle. Open it like any
-article: the day's headline, the main stories as sections with links to the articles they come from
-(a link opens that article in Lento), and a "Since 2:10 PM" section for each update. Star it, listen
-to it, read it in Reading mode; search finds it. The first time, it opens on Start Today's Brief and
-says what it sends.
+article. It reads as a written summary, not a list of headlines: a short paragraph on what the day
+has been about, then each main story or subject in two to four sentences (what happened or what the
+articles say, with the key facts and numbers), and a "Since 2:10 PM" paragraph for each update.
+Stories are named by their subject (an essay, a poem, a release or the news), never "Top news".
+Click a story's heading to open its main article, or a source below it to open that one; a "Today
+so far" bar above the article (or ⌘[) goes back to the brief. Star it, listen to it, read it in
+Reading mode; search finds it. The first time, it opens on Start Today's Brief and says what it
+sends.
+
+To write from what the articles say rather than their titles, Lento first writes a short digest of
+each new article from its opening paragraphs, once, and keeps it on your Mac; each update writes the
+brief from those digests. The brief sticks to what the articles say and says so when they disagree.
 
 After that it keeps itself up to date: when a refresh brings new articles, it sends only those, with
 the brief as it stands, and folds them in. It never sends the whole day again. The entry comes back
@@ -85,8 +93,9 @@ unread when it has something new.
 - **Which feeds**: all of them, or one collection (Settings › AI › Brief from). Muted and deleted
   articles are never sent; "Leave out articles I've read" skips those too. The briefs themselves are
   never sent, muted or counted as unread.
-- **Size**: at most 40 articles per update, each as title, feed and first lines, so one update stays
-  around 4,000 tokens before the answer.
+- **Size**: at most 40 articles per update, each as title, feed and digest. Digests are written a few
+  articles per request (three at a time for Apple Intelligence), each from up to 2,000 characters of
+  the article.
 - **Each day is its own entry.** At midnight today's becomes "Brief · Tue, Dec 15", in This week,
   This month and on its day in the Calendar. Briefs are kept for a month; starred ones stay.
 - **Delete** (⌫) removes that day's brief and stops it for the day; Feed › Today So Far brings it

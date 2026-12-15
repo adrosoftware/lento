@@ -1463,8 +1463,20 @@ final class AppModel {
                               skipRead: prefs.aiBriefSkipRead)
     }
 
-    /// A source chip: the article in the list, or on its own when the list doesn't hold it.
-    func openBriefArticle(_ id: Int64) {
+    /// The brief an article was opened from, and that article: while it's showing, a bar (and ⌘[)
+    /// leads back to the brief.
+    var briefReturn: (brief: Int64, article: Int64)?
+    var canReturnToBrief: Bool { briefReturn.map { $0.article == current?.id } ?? false }
+
+    func returnToBrief() {
+        guard let r = briefReturn else { return }
+        briefReturn = nil
+        openBriefArticle(r.brief, remember: false)
+    }
+
+    /// A story heading or source in the brief: the article in the list, or on its own when the list doesn't hold it.
+    func openBriefArticle(_ id: Int64, remember: Bool = true) {
+        if remember, let b = current, isBrief(b), b.id != id { briefReturn = (b.id, id) }
         if articles.contains(where: { $0.id == id }) {
             selectedArticleID = id
         } else if let a = store.article(id) {
@@ -1515,7 +1527,10 @@ final class AppModel {
             let p = try aiProvider()
             let preview = small ? DailyBrief.smallPreviewCharacters : DailyBrief.previewCharacters
             // A model that reads little at once gets the new articles in smaller groups when they don't fit.
-            var batch = items, r: AIResult
+            let started2 = Date()
+            let digested = try await withDigests(items, provider: p, small: small)
+            let digestSeconds = Date().timeIntervalSince(started2)
+            var batch = digested, r: AIResult
             while true {
                 do {
                     r = try await p.answer(.brief, system: DailyBrief.system,
@@ -1527,6 +1542,19 @@ final class AppModel {
                 }
             }
             let items = batch   // the rest goes in the next update
+            // A local model that ignored the format gets one more try, with its answer and a reminder.
+            let known = Set(items.map(\.id)).union(brief?.day == DailyBrief.day(now) ? brief?.seen ?? [] : [])
+            if !DailyBrief.readable(r.text, known: known) {
+                let prompt = DailyBrief.prompt(brief: brief, items: items, now: now, previewCharacters: small ? DailyBrief.smallPreviewCharacters : DailyBrief.previewCharacters)
+                if let again = try? await p.chat(system: DailyBrief.system,
+                                                 messages: [AIMessage(.user, prompt), AIMessage(.assistant, AIClipText.withoutThinking(r.text)),
+                                                            AIMessage(.user, DailyBrief.formatReminder)], maxTokens: 8192) {
+                    try? store.aiRecordUsage(input: again.inputTokens, output: again.outputTokens)
+                    if DailyBrief.readable(again.text, known: known) || DailyBrief.merge(r.text, into: brief, items: items, now: now, model: r.model) == nil {
+                        r = again
+                    }
+                }
+            }
             try? store.aiRecordUsage(input: r.inputTokens, output: r.outputTokens)
             #if DEBUG || LENTO_DEV
             if let path = UserDefaults.standard.string(forKey: "LentoBriefAnswer") { try? r.text.write(toFile: path, atomically: true, encoding: .utf8) }
@@ -1543,14 +1571,49 @@ final class AppModel {
             writeBriefEntry(merged, unread: selectedArticleID != todayBriefID || selectedArticleID == nil)
             #if DEBUG || LENTO_DEV
             if UserDefaults.standard.bool(forKey: "LentoBrief") {
-                print(String(format: "PERF brief: %d articles, %.1f s, %d in / %d out tokens", items.count, Date().timeIntervalSince(started),
-                             r.inputTokens, r.outputTokens)); fflush(stdout)
+                print(String(format: "PERF brief: %d articles, %.1f s (digests %.1f s), %d in / %d out tokens", items.count, Date().timeIntervalSince(started),
+                             digestSeconds, r.inputTokens, r.outputTokens)); fflush(stdout)
             }
             #endif
-            _ = started
+            _ = started; _ = digestSeconds
         } catch {
             briefError = (error as? AIError)?.description ?? error.localizedDescription
         }
+    }
+
+    /// Each article's digest: a few sentences written once from its first paragraphs and kept, so
+    /// the brief is written from what the articles say rather than their titles. Articles the model
+    /// can't or won't digest go in with their first lines.
+    func withDigests(_ items: [DailyBrief.Item], provider p: any AIProvider, small: Bool) async throws -> [DailyBrief.Item] {
+        var have = store.briefDigests(items.map(\.id))
+        let missing = items.filter { have[$0.id] == nil }
+        let chars = small ? DailyBrief.smallDigestSourceCharacters : DailyBrief.digestSourceCharacters
+        var size = small ? 3 : 8
+        var queue = missing[...]
+        while !queue.isEmpty {
+            let group = Array(queue.prefix(size))
+            let sources = group.compactMap { it -> DailyBrief.Source? in
+                guard let a = store.article(it.id) else { return nil }
+                let text = HTML.plainText(a.fullContent ?? a.content)
+                return DailyBrief.Source(id: it.id, title: it.title, feed: it.feed, text: text.isEmpty ? it.preview : text)
+            }
+            do {
+                let r = try await p.answer(.digests, system: DailyBrief.digestSystem,
+                                           prompt: DailyBrief.digestPrompt(sources, characters: chars), maxTokens: 8192)
+                try? store.aiRecordUsage(input: r.inputTokens, output: r.outputTokens)
+                let got = DailyBrief.parseDigests(r.text, known: Set(group.map(\.id)))
+                try? store.saveBriefDigests(got, model: r.model)
+                have.merge(got) { a, _ in a }
+                queue = queue.dropFirst(group.count)
+            } catch AIError.tooLong where size > 1 {
+                size = max(1, size / 2)
+            } catch AIError.refused {
+                queue = queue.dropFirst(group.count)   // first lines will do for these
+            } catch AIError.tooLong {
+                queue = queue.dropFirst(group.count)
+            }
+        }
+        return items.map { var it = $0; it.digest = have[it.id]; return it }
     }
 
     func aiProvider() throws -> any AIProvider {
@@ -1666,6 +1729,8 @@ final class AppModel {
         if NSApp.keyWindow?.attachedSheet != nil || settingsOpen || onboardingOpen || paletteOpen || searchOpen || collectionSheet != nil || addFeedOpen || smartEditor != nil || tagSheetForArticle { return false }
         // ⌘Z right after deleting articles or removing feeds puts them back.
         if mods == .command, e.charactersIgnoringModifiers == "z", !lastDeleted.isEmpty || !lastRemoved.isEmpty { undoLast(); return true }
+        // ⌘[ from an article opened in the brief goes back to the brief.
+        if mods == .command, e.charactersIgnoringModifiers == "[", canReturnToBrief { returnToBrief(); return true }
         let inReader = (readerFocused || readingMode) && detail == .article && current != nil && !showingWeb
         // ⌫ in the list deletes the selected article.
         if !inReader, !readingMode, mods.isDisjoint(with: [.command, .control, .option]), e.keyCode == 51 || e.keyCode == 117,
