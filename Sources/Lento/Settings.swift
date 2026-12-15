@@ -49,6 +49,8 @@ struct Prefs: Codable, Equatable {
     var listenVoiceTipShown = false
     var launchAtLogin = false
     var dockBadge = false
+    var menuBarIcon = true
+    var menuBarCount = false
     var sortOldestFirst = false
     var unreadOnly = false
 
@@ -106,6 +108,8 @@ struct Prefs: Codable, Equatable {
         listenVoiceTipShown = (try? c.decode(Bool.self, forKey: .listenVoiceTipShown)) ?? d.listenVoiceTipShown
         launchAtLogin = (try? c.decode(Bool.self, forKey: .launchAtLogin)) ?? d.launchAtLogin
         dockBadge = (try? c.decode(Bool.self, forKey: .dockBadge)) ?? d.dockBadge
+        menuBarIcon = (try? c.decode(Bool.self, forKey: .menuBarIcon)) ?? d.menuBarIcon
+        menuBarCount = (try? c.decode(Bool.self, forKey: .menuBarCount)) ?? d.menuBarCount
         sortOldestFirst = (try? c.decode(Bool.self, forKey: .sortOldestFirst)) ?? d.sortOldestFirst
         unreadOnly = (try? c.decode(Bool.self, forKey: .unreadOnly)) ?? d.unreadOnly
         retention = (try? c.decode(RetentionPolicy.self, forKey: .retention)) ?? d.retention

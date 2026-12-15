@@ -9,6 +9,7 @@ import ReaderCore
 struct LentoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @State private var model = AppModel()
+    @State private var menuBar = MenuBarState.shared
 
     var body: some Scene {
         Window(AppPaths.appName, id: "main") {
@@ -19,17 +20,25 @@ struct LentoApp: App {
         .defaultSize(width: 1280, height: 820)
         .commands { LentoCommands(model: model) }
 
+        MenuBarExtra(isInserted: Binding(get: { menuBar.shown }, set: { on in guard menuBar.shown != on else { return }; menuBar.shown = on; menuBar.onToggle?(on) })) {
+            MenuBarMenu(state: menuBar).environment(model)
+        } label: {
+            MenuBarLabel(count: menuBar.count)
+        }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-
     /// A voice may have been downloaded while Lento was in the background.
     func applicationDidBecomeActive(_ notification: Notification) { Voices.refresh() }
     func applicationDidFinishLaunching(_ notification: Notification) {
         Voices.refresh()
         Task { @MainActor in try? await Task.sleep(for: .seconds(3)); Listener.shared.prepare() }
+    }
+
+    /// With the menu bar icon, closing the window keeps Lento running (refreshing and notifying).
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !Prefs.load().menuBarIcon
     }
 }
 

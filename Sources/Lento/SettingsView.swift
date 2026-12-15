@@ -270,6 +270,14 @@ struct GeneralSettings: View {
             SettingsRow(label: "Unread count on Dock icon", hint: "Off by default: the app uses dots, not counts.") {
                 Toggle("", isOn: $model.prefs.dockBadge).toggleStyle(.ps).labelsHidden()
             }
+            SettingsRow(label: "Show in menu bar", hint: "Opens Lento, shows what's unread and refreshes. Lento keeps running when you close its window.") {
+                Toggle("", isOn: $model.prefs.menuBarIcon).toggleStyle(.ps).labelsHidden()
+            }
+            if model.prefs.menuBarIcon {
+                SettingsRow(label: "Unread count in menu bar") {
+                    Toggle("", isOn: $model.prefs.menuBarCount).toggleStyle(.ps).labelsHidden()
+                }
+            }
         }
         NotificationSettings()
         UpdateSettings()

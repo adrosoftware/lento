@@ -277,6 +277,7 @@ final class AppModel {
         if old.refreshMinutes != prefs.refreshMinutes { scheduleRefresh() }
         if old.launchAtLogin != prefs.launchAtLogin { setLaunchAtLogin(prefs.launchAtLogin) }
         if old.dockBadge != prefs.dockBadge { updateBadge() }
+        if old.menuBarIcon != prefs.menuBarIcon || old.menuBarCount != prefs.menuBarCount { updateBadge() }
         if old.appearance != prefs.appearance { applyAppearance() }
         if old.listenVoices != prefs.listenVoices || old.listenRate != prefs.listenRate {
             // Wait for the speed slider to settle, then pick up the paragraph being read.
@@ -960,9 +961,35 @@ final class AppModel {
     }
 
     func updateBadge() {
-        guard prefs.dockBadge else { NSApp?.dockTile.badgeLabel = nil; return }
-        let n = (try? store.db.scalarInt("SELECT COUNT(*) FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.read = 0 AND a.muted = 0 AND f.removed_at IS NULL")) ?? 0
-        NSApp?.dockTile.badgeLabel = n > 0 ? "\(n)" : nil
+        let n = Int((try? store.db.scalarInt("SELECT COUNT(*) FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.read = 0 AND a.muted = 0 AND f.removed_at IS NULL")) ?? 0)
+        let label: String? = prefs.dockBadge && n > 0 ? "\(n)" : nil
+        if NSApp?.dockTile.badgeLabel != label { NSApp?.dockTile.badgeLabel = label }
+        updateMenuBar(unread: n)
+    }
+
+    /// Hands the menu bar only what it shows, and only when it changes, so the app's scenes
+    /// aren't rebuilt on every refresh.
+    func updateMenuBar(unread: Int? = nil) {
+        let m = MenuBarState.shared
+        if m.onToggle == nil { m.onToggle = { [weak self] on in if self?.prefs.menuBarIcon != on { self?.prefs.menuBarIcon = on } } }
+        if m.shown != prefs.menuBarIcon { m.shown = prefs.menuBarIcon }
+        if let unread, m.unread != unread {
+            m.unread = unread
+        }
+        let count = prefs.menuBarCount ? m.unread : 0
+        if m.count != count { m.count = count }
+        guard prefs.menuBarIcon, unread != nil else { return }
+        let rows = (try? store.db.query("""
+            SELECT a.id, a.feed_id, a.title FROM articles a JOIN feeds f ON f.id = a.feed_id
+            WHERE a.read = 0 AND a.muted = 0 AND f.removed_at IS NULL
+            ORDER BY a.published_at DESC LIMIT 5
+            """)) ?? []
+        let items = rows.compactMap { r -> MenuBarState.Item? in
+            guard let id = r.int("id"), let f = r.int("feed_id") else { return nil }
+            let t = r.string("title") ?? "Untitled"
+            return .init(id: id, feedID: f, title: t.count > 60 ? String(t.prefix(57)) + "…" : t)
+        }
+        if m.items != items { m.items = items }
     }
 
     // MARK: OPML
