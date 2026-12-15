@@ -24,6 +24,22 @@ Smart Feed" after a search. A rule can look at:
 - unread, starred, audio, reading time;
 - another Smart Feed (in it, or not in it), so rules build on each other.
 
+Text rules (title or text, title, text, author, link) can match:
+
+- **contains word**: whole words only, so "AI" finds "AI" and "AI-powered" but not "Air", "said"
+  or "Thai". Several words are a phrase ("machine learning"); commas list alternatives
+  ("AI, machine learning" matches either). New text rules start here.
+- **doesn't contain word**: the opposite, e.g. title contains word "AI" and doesn't contain word
+  "Airbnb".
+- **contains text** / **doesn't contain text**: any part of a word, as Smart Feeds made before 1.0.2
+  keep doing.
+- **begins with**, **is**.
+- **matches pattern**: a regular expression, for advanced rules. A pattern that isn't valid is marked
+  and matches nothing.
+
+**Aa** next to a text rule matches case: with it on, "AI" doesn't match "ai". The sheet shows how
+many articles the rule matches as you edit.
+
 Rules combine with all / any, and groups nest. With AI set up you can also describe a Smart Feed in a
 sentence ("long reads about design from the last week") and Lento drafts the rule for you to check.
 Each Smart Feed can send a notification when something new matches it.

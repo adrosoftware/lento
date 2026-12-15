@@ -137,8 +137,8 @@ public struct SmartCondition: Codable, Hashable, Sendable, Identifiable {
 
         public var ops: [Op] {
             switch self {
-            case .anyText: [.contains, .notContains]
-            case .title, .body, .author, .link: [.contains, .notContains, .beginsWith, .is]
+            case .anyText: [.containsWord, .notContainsWord, .contains, .notContains, .matches]
+            case .title, .body, .author, .link: [.containsWord, .notContainsWord, .contains, .notContains, .beginsWith, .is, .matches]
             case .feed, .collection, .tag, .smartFeed: [.is, .isNot]
             case .published: [.inLastDays, .between]
             case .unread, .starred, .tagged, .audio: [.isTrue, .isFalse]
@@ -152,14 +152,21 @@ public struct SmartCondition: Codable, Hashable, Sendable, Identifiable {
 
     public enum Op: String, Codable, CaseIterable, Sendable {
         case contains, notContains, beginsWith, `is`, isNot
+        /// Whole words or phrases; commas separate alternatives.
+        case containsWord, notContainsWord
+        /// A regular expression.
+        case matches
         case inLastDays, between
         case isTrue, isFalse
         case over, under
 
         public var label: String {
             switch self {
-            case .contains: "contains"
-            case .notContains: "doesn't contain"
+            case .contains: "contains text"
+            case .notContains: "doesn't contain text"
+            case .containsWord: "contains word"
+            case .notContainsWord: "doesn't contain word"
+            case .matches: "matches pattern"
             case .beginsWith: "begins with"
             case .is: "is"
             case .isNot: "isn't"
@@ -171,6 +178,9 @@ public struct SmartCondition: Codable, Hashable, Sendable, Identifiable {
             case .under: "under"
             }
         }
+
+        /// Text conditions where "Match case" applies.
+        public var takesCase: Bool { [.contains, .notContains, .containsWord, .notContainsWord, .matches].contains(self) }
     }
 
     public var id: UUID
@@ -181,11 +191,29 @@ public struct SmartCondition: Codable, Hashable, Sendable, Identifiable {
     public var refID: Int64?
     public var from: Date?
     public var to: Date?
+    /// Text conditions: "AI" doesn't match "ai" when set.
+    public var matchCase: Bool
 
     public init(id: UUID = UUID(), field: Field = .title, op: Op = .contains, text: String = "",
-                number: Int = 7, refID: Int64? = nil, from: Date? = nil, to: Date? = nil) {
+                number: Int = 7, refID: Int64? = nil, from: Date? = nil, to: Date? = nil, matchCase: Bool = false) {
         self.id = id; self.field = field; self.op = op; self.text = text
-        self.number = number; self.refID = refID; self.from = from; self.to = to
+        self.number = number; self.refID = refID; self.from = from; self.to = to; self.matchCase = matchCase
+    }
+
+    enum CodingKeys: String, CodingKey { case id, field, op, text, number, refID, from, to, matchCase }
+
+    /// Rules saved before "Match case" existed open unchanged.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        field = try c.decode(Field.self, forKey: .field)
+        op = try c.decode(Op.self, forKey: .op)
+        text = try c.decode(String.self, forKey: .text)
+        number = try c.decode(Int.self, forKey: .number)
+        refID = try c.decodeIfPresent(Int64.self, forKey: .refID)
+        from = try c.decodeIfPresent(Date.self, forKey: .from)
+        to = try c.decodeIfPresent(Date.self, forKey: .to)
+        matchCase = try c.decodeIfPresent(Bool.self, forKey: .matchCase) ?? false
     }
 }
 

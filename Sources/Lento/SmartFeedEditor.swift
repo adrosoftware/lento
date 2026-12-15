@@ -14,6 +14,8 @@ struct SmartFeedEditor: View {
     @State var sentence = ""
     @State var drafting = false
     @State var draftNote: String?
+    /// Live preview: how many articles the rule matches now.
+    @State var matchCount: Int?
 
     var usedBy: [SmartFeed] { feed.id > 0 ? SmartFeedGraph.usedBy(feed.id, in: model.smartFeeds) : [] }
     var missing: Set<Int64> { SmartFeedGraph.missingReferences(feed.rule, existing: Set(model.smartFeeds.map(\.id))) }
@@ -103,6 +105,11 @@ struct SmartFeedEditor: View {
             if let error { Text(error).font(t.font(Tok.Typo.control)).foregroundStyle(t.p.danger) }
 
             HStack {
+                if let n = matchCount {
+                    Text(n == 1 ? "Matches 1 article" : "Matches \(n.formatted()) articles")
+                        .font(t.font(Tok.Typo.control)).foregroundStyle(t.p.textMuted).monospacedDigit()
+                        .padding(.trailing, Tok.Space.s3)
+                }
                 if feed.id > 0 {
                     PillButton(title: "Delete", danger: true) { model.deleteSmartFeed(feed.id); model.smartEditor = nil }
                 }
@@ -119,6 +126,14 @@ struct SmartFeedEditor: View {
         .padding(Tok.Space.s5)
         .frame(width: 720)
         .task { if let s = Launch.string("LentoDescribe") { sentence = s; await draft() } }
+        .task(id: feed.rule) {
+            // Count after typing settles, off the main thread.
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let store = model.store, rule = feed.rule
+            let n = await Task.detached(priority: .userInitiated) { store.count(.smart(rule)) }.value
+            if !Task.isCancelled { matchCount = n }
+        }
         .background(t.p.bg)
     }
 }
@@ -212,7 +227,7 @@ struct ConditionEditor: View {
 
             Picker("", selection: $condition.op) {
                 ForEach(condition.field.ops, id: \.self) { Text($0.label).tag($0) }
-            }.labelsHidden().frame(width: 130)
+            }.labelsHidden().frame(width: 172)
 
             value
             Spacer(minLength: 0)
@@ -220,10 +235,39 @@ struct ConditionEditor: View {
         }
     }
 
+    var placeholder: String {
+        switch condition.op {
+        case .containsWord, .notContainsWord: "word, or phrase, other phrase"
+        case .matches: "pattern"
+        default: "text"
+        }
+    }
+
     @ViewBuilder var value: some View {
         switch condition.field {
         case .anyText, .title, .body, .author, .link, .ai:
-            TextField("text", text: $condition.text).textFieldStyle(.roundedBorder)
+            TextField(placeholder, text: $condition.text).textFieldStyle(.roundedBorder)
+                .help(condition.op == .containsWord || condition.op == .notContainsWord
+                      ? "Whole words only: “AI” doesn't match “Air”. Separate alternatives with commas; several words are a phrase."
+                      : condition.op == .matches ? "A regular expression, e.g. \\bAI\\b|LLMs?" : "Any part of a word.")
+                .overlay(alignment: .trailing) {
+                    if condition.op == .matches, TextMatcher.patternError(condition.text) != nil {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).padding(.trailing, 6)
+                            .help(TextMatcher.patternError(condition.text) ?? "")
+                    }
+                }
+            if condition.op.takesCase {
+                Button { condition.matchCase.toggle() } label: {
+                    Text("Aa").font(t.font(Tok.Typo.small).weight(.semibold))
+                        .foregroundStyle(condition.matchCase ? t.p.accent : t.p.textFaint)
+                        .frame(width: t.s(30), height: t.s(22))
+                        .background(condition.matchCase ? t.p.accent.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(condition.matchCase ? t.p.accent.opacity(0.5) : t.p.hairline))
+                }
+                .buttonStyle(.plain)
+                .help(condition.matchCase ? "Match case is on: “AI” doesn't match “ai”" : "Match case")
+                .accessibilityLabel("Match case").accessibilityValue(condition.matchCase ? "on" : "off")
+            }
         case .feed:
             refPicker(model.feeds.map { ($0.id, $0.displayTitle) })
         case .collection:

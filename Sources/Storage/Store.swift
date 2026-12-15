@@ -537,6 +537,14 @@ public final class FeedStore: @unchecked Sendable {
         return ((try? db.query(sql, args: args)) ?? []).map(summary)
     }
 
+    /// How many articles a source holds (muted ones left out), for the Smart Feed sheet's preview.
+    public func count(_ source: ArticleSource, now: Date = Date()) -> Int {
+        var (whereSQL, args) = filter(source, now: now)
+        whereSQL.append("a.muted = 0")
+        let sql = "SELECT COUNT(*) AS n FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE \(whereSQL.joined(separator: " AND "))"
+        return Int((try? db.query(sql, args: args).first?.int("n")) ?? 0)
+    }
+
     /// Articles per local day between `from` and `to`, for the calendar. One indexed query; the
     /// grouping happens here so days follow the reader's own time zone (and daylight saving).
     public func dayCounts(_ source: ArticleSource, from: Date, to: Date, unreadOnly: Bool = false,

@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import ReaderCore
 
 /// A value read from or bound to SQLite.
 public enum SQLValue: Sendable, Equatable {
@@ -106,6 +107,8 @@ public final class Database: @unchecked Sendable {
         var config = Configuration()
         config.foreignKeysEnabled = true
         config.label = "Lento"
+        // Smart Feed rules: whole words, patterns and matching case (see TextMatcher).
+        config.prepareDatabase { db in db.add(function: Self.matchFunction) }
         if path == ":memory:" {
             writer = try DatabaseQueue(configuration: config)
             pool = nil
@@ -116,6 +119,11 @@ public final class Database: @unchecked Sendable {
             let p = try DatabasePool(path: path, configuration: config)
             writer = p; pool = p
         }
+    }
+
+    static let matchFunction = DatabaseFunction("lento_match", argumentCount: 3, pure: true) { values in
+        TextMatcher.sql(String.fromDatabaseValue(values[0]), String.fromDatabaseValue(values[1]) ?? "",
+                        String.fromDatabaseValue(values[2]) ?? "w")
     }
 
     private static let writingKey = "rocks.adro.lento.db.writing"

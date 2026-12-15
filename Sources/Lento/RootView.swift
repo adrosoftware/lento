@@ -334,6 +334,16 @@ enum ScreenshotSupport {
             case "smart":
                 model.smartEditor = SmartFeed(id: 0, name: "Long reads about Apple", icon: SidebarIcons.smart,
                                               rule: .search("Apple"), notify: false)
+            case "smart-words":
+                // Whole words, match case and a negation, for the docs.
+                model.smartEditor = SmartFeed(id: 0, name: "AI, not Airbnb", icon: SidebarIcons.smart, rule: SmartRule(root: SmartGroup(items: [
+                    .condition(SmartCondition(field: .anyText, op: .containsWord, text: "AI, machine learning", matchCase: true)),
+                    .condition(SmartCondition(field: .title, op: .notContainsWord, text: "Airbnb")),
+                    .group(SmartGroup(match: .any, items: [
+                        .condition(SmartCondition(field: .link, op: .matches, text: #"\.(dev|ai)/"#)),
+                        .condition(SmartCondition(field: .published, op: .inLastDays, number: 30)),
+                    ])),
+                ])), notify: false)
             case "about": model.aboutOpen = true
             case "empty": model.selection = .window(.today)
             default: break

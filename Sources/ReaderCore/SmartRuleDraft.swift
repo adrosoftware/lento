@@ -32,19 +32,22 @@ public enum SmartRuleDraft {
         {"name": "short name", "match": "all" or "any", "includeRead": true or false,
          "conditions": [ {"field": "...", "op": "...", "text": "...", "number": 7, "name": "..."} ]}
         Fields and their ops:
-        - anyText, title, body, author, link: contains, notContains (title/body/author/link also beginsWith, is); use "text"
+        - anyText, title, body, author, link: containsWord, notContainsWord (whole words: "AI" never matches "Air"; \
+        "text" may list alternatives with commas, e.g. "AI, machine learning"), contains, notContains (any part of a \
+        word), matches (a regular expression, only when asked); title/body/author/link also beginsWith, is; use "text"; \
+        add "matchCase": true only when the reader cares about capital letters
         - feed, collection, tag: is, isNot; use "name", exactly one of the names listed below
         - published: inLastDays; use "number" (days)
         - unread, starred, audio: isTrue, isFalse
         - readingTime: over, under; use "number" (minutes)
         Example: "Swift posts from my Mac collection, not Hacker News, this week" becomes
         {"name": "Swift on Mac", "match": "all", "includeRead": true, "conditions": [
-         {"field": "anyText", "op": "contains", "text": "Swift"},
+         {"field": "anyText", "op": "containsWord", "text": "Swift"},
          {"field": "collection", "op": "is", "name": "Mac"},
          {"field": "feed", "op": "isNot", "name": "Hacker News"},
          {"field": "published", "op": "inLastDays", "number": 7}]}
-        Use "match": "any" only when the reader says "or". One condition per keyword; for several \
-        keywords that may each match, use "match": "any". Keep it as simple as the description.
+        Prefer containsWord for keywords. Use "match": "any" only when the reader says "or". For several \
+        keywords that may each match, put them in one containsWord condition separated by commas. Keep it as simple as the description.
         Feeds: \(names.feeds.map(\.name).prefix(300).joined(separator: "; "))
         Collections: \(names.collections.map(\.name).joined(separator: "; "))
         Tags: \(names.tags.map(\.name).joined(separator: "; "))
@@ -63,6 +66,7 @@ public enum SmartRuleDraft {
         var text: String?
         var number: Int?
         var name: String?
+        var matchCase: Bool?
     }
 
     /// The JSON object inside an answer that may carry code fences or a sentence around it.
@@ -90,7 +94,10 @@ public enum SmartRuleDraft {
             guard let field = SmartCondition.Field(rawValue: c.field), field != .ai, field != .smartFeed else { continue }
             var op = c.op.flatMap(SmartCondition.Op.init(rawValue:)) ?? field.ops[0]
             if !field.ops.contains(op) { op = field.ops[0] }
-            var cond = SmartCondition(field: field, op: op, text: c.text ?? "", number: c.number ?? 7)
+            // A bad pattern from a model would match nothing; whole words are the safe reading.
+            if op == .matches, TextMatcher.patternError(c.text ?? "") != nil { op = .containsWord }
+            var cond = SmartCondition(field: field, op: op, text: c.text ?? "", number: c.number ?? 7,
+                                      matchCase: op.takesCase && (c.matchCase ?? false))
             switch field {
             case .feed: guard let id = find(names.feeds, [c.name, c.text]) else { continue }; cond.refID = id
             case .collection: guard let id = find(names.collections, [c.name, c.text]) else { continue }; cond.refID = id

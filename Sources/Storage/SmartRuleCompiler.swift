@@ -87,12 +87,29 @@ public enum SmartRuleCompiler {
         switch c.field {
         case .anyText, .title, .body:
             let ftsColumn: String? = c.field == .title ? "title" : c.field == .body ? "body" : nil
+            // The same text the index holds, for checks it can't make (case, patterns).
+            let indexed = ftsColumn ?? "(title || ' ' || body)"
             switch c.op {
             case .contains, .notContains:
                 guard let match = fts(ftsColumn, text) else { return "1" }
                 args.append(.text(match))
-                let inFTS = "a.id IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?)"
+                var inner = "articles_fts MATCH ?"
+                if c.matchCase { inner += " AND lento_match(\(indexed), ?, 'sc')"; args.append(.text(text)) }
+                let inFTS = "a.id IN (SELECT rowid FROM articles_fts WHERE \(inner))"
                 return c.op == .contains ? inFTS : "NOT " + inFTS
+            case .containsWord, .notContainsWord:
+                // Whole words through the index (no prefix matching): "AI" isn't "Air".
+                guard let words = TextMatcher.ftsWords(text) else { return "1" }
+                args.append(.text(ftsColumn.map { "\($0) : (\(words))" } ?? words))
+                var inner = "articles_fts MATCH ?"
+                if c.matchCase { inner += " AND lento_match(\(indexed), ?, 'wc')"; args.append(.text(text)) }
+                let inFTS = "a.id IN (SELECT rowid FROM articles_fts WHERE \(inner))"
+                return c.op == .containsWord ? inFTS : "NOT " + inFTS
+            case .matches:
+                guard !text.isEmpty else { return "1" }
+                guard TextMatcher.patternError(text) == nil else { return "0" }
+                args.append(.text(text))
+                return "a.id IN (SELECT rowid FROM articles_fts WHERE lento_match(\(indexed), ?, '\(c.matchCase ? "rc" : "r")'))"
             case .beginsWith, .is:
                 guard !text.isEmpty else { return "1" }
                 let column = c.field == .body ? "a.preview" : "a.title"
@@ -104,9 +121,15 @@ public enum SmartRuleCompiler {
         case .author, .link:
             guard !text.isEmpty else { return "1" }
             let column = c.field == .author ? "COALESCE(a.author, '')" : "COALESCE(a.url, '')"
+            func fn(_ mode: String) -> String { args.append(.text(text)); return "lento_match(\(column), ?, '\(mode)\(c.matchCase ? "c" : "")')" }
             switch c.op {
+            case .contains where c.matchCase: return fn("s")
+            case .notContains where c.matchCase: return "NOT " + fn("s")
             case .contains: args.append(.text("%" + likeEscape(text) + "%")); return "\(column) LIKE ? ESCAPE '\\'"
             case .notContains: args.append(.text("%" + likeEscape(text) + "%")); return "\(column) NOT LIKE ? ESCAPE '\\'"
+            case .containsWord: return fn("w")
+            case .notContainsWord: return "NOT " + fn("w")
+            case .matches: return TextMatcher.patternError(text) == nil ? fn("r") : "0"
             case .beginsWith: args.append(.text(likeEscape(text) + "%")); return "\(column) LIKE ? ESCAPE '\\'"
             case .is: args.append(.text(text)); return "\(column) = ? COLLATE NOCASE"
             default: return "1"
