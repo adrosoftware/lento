@@ -482,3 +482,18 @@ public enum HTML {
     }
 
 }
+
+public extension ContentBlock {
+    /// A cheap fingerprint: the length of the block's text (or URL), without building a string.
+    var plainLength: Int {
+        switch self {
+        case .heading(let i, _), .paragraph(let i), .quote(let i), .listItem(let i, _), .caption(let i):
+            return i.text.characters.count
+        case .code(let s): return s.utf8.count
+        case .image(let u, _, _), .embed(let u): return u.utf8.count
+        case .table(let rows, _): return rows.count
+        case .rule: return -1
+        case .gap: return -2
+        }
+    }
+}

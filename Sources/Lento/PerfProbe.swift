@@ -59,6 +59,46 @@ enum PerfProbe {
         exit(0)
     }
 
+    /// `-LentoStressListen YES`: opens the longest article and, for 30 s, moves Listen's paragraph
+    /// mark every 120 ms (silently: no speech) while the unread count updates every 500 ms, as
+    /// listening during a refresh does. Prints the cost of each step and the worst stall. Then it quits.
+    static func stressListen(_ model: AppModel) async {
+        let nap = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Lento listen probe")
+        defer { ProcessInfo.processInfo.endActivity(nap) }
+        try? await Task.sleep(for: .seconds(3))
+        model.selection = .window(.year); model.scope = .all
+        await settle()
+        var longest: (id: Int64, n: Int)?
+        for a in model.articles.prefix(150) {
+            model.selectedArticleID = a.id
+            await settle()
+            if let c = model.current, let b = model.readyBlocks(for: c), b.count > (longest?.n ?? 0) { longest = (a.id, b.count) }
+        }
+        guard let pick = longest else { print("LISTEN no article"); exit(0) }
+        model.selectedArticleID = pick.id
+        try? await Task.sleep(for: .seconds(12))
+        let pre = HangWatchdog.shared.summary
+        print(String(format: "LISTEN before measuring: worst %.0f ms, stalls %d", pre.worst, pre.count))
+        print("LISTEN article blocks: \(pick.n)"); fflush(stdout)
+        try? await Task.sleep(for: .seconds(2))
+        var mark: [Double] = [], badge: [Double] = []
+        let end = CACurrentMediaTime() + 30
+        var i = 0
+        while CACurrentMediaTime() < end {
+            let m = await time { model.listeningID = pick.id; model.listeningBlock = i % pick.n }
+            if m > 100 { print("LISTEN slow mark move #\(i): \(Int(m)) ms") }
+            mark.append(m)
+            if i % 4 == 0 { badge.append(await time { model.updateBadge() }) }
+            i += 1
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+        report("listen mark move", mark)
+        report("unread count update", badge)
+        let s = HangWatchdog.shared.summary
+        print(String(format: "LISTEN worst main-thread stall %.0f ms, stalls over threshold: %d", s.worst, s.count))
+        exit(0)
+    }
+
     static func run(_ model: AppModel) async {
         try? await Task.sleep(for: .seconds(4))
         var ms: [Double] = []

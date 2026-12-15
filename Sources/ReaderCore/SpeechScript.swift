@@ -10,8 +10,8 @@ import Foundation
 public enum SpeechScript {
     public struct Part: Equatable, Sendable {
         public var text: String
-        /// The block it came from (nil for the title), so the reader can mark it.
-        public var block: ContentBlock?
+        /// Which block it came from, by position (nil for the title), so the reader can mark it.
+        public var block: Int?
         /// Silence before and after, in seconds.
         public var before: Double
         public var after: Double
@@ -21,17 +21,17 @@ public enum SpeechScript {
         var out: [Part] = []
         let t = clean(title)
         if !t.isEmpty { out.append(Part(text: t, block: nil, before: 0, after: 0.7)) }
-        for b in blocks {
+        for (n, b) in blocks.enumerated() {
             switch b {
             case .heading(let i, _):
                 let s = clean(i.plain)
-                if !s.isEmpty { out.append(Part(text: s, block: b, before: 0.35, after: 0.5)) }
+                if !s.isEmpty { out.append(Part(text: s, block: n, before: 0.35, after: 0.5)) }
             case .paragraph(let i), .quote(let i):
                 let s = clean(i.plain)
-                if !s.isEmpty { out.append(Part(text: s, block: b, before: 0, after: 0.35)) }
-            case .listItem(let i, let n):
+                if !s.isEmpty { out.append(Part(text: s, block: n, before: 0, after: 0.35)) }
+            case .listItem(let i, let number):
                 let s = clean(i.plain)
-                if !s.isEmpty { out.append(Part(text: n.map { "\($0). " + s } ?? s, block: b, before: 0, after: 0.25)) }
+                if !s.isEmpty { out.append(Part(text: number.map { "\($0). " + s } ?? s, block: n, before: 0, after: 0.25)) }
             case .code, .caption, .image, .embed, .rule, .table, .gap:
                 continue
             }

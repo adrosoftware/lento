@@ -8,13 +8,60 @@ import ReaderCore
 import AI
 
 /// Scroll target for the paragraph Listen is reading.
-struct ListenAnchor: Hashable { let block: ContentBlock }
+struct ListenAnchor: Hashable { let block: Int }
+
+/// The bar beside the paragraph Listen is reading.
+struct ListenMark: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var t
+    let index: Int
+
+    var body: some View {
+        let on = model.listeningBlock == index
+        ZStack {
+            if on {
+                Capsule().fill(t.p.accent.opacity(0.55)).frame(width: 3)
+                    .offset(x: -t.s(14)).transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: on)
+    }
+}
+
+/// Scrolls to the paragraph Listen is reading. Its own view, so only it watches Listen.
+struct ListenFollower: View {
+    @Environment(AppModel.self) var model
+    let proxy: ScrollViewProxy
+    let articleID: Int64
+
+    var body: some View {
+        Color.clear.onChange(of: model.listeningBlock) { _, now in
+            guard let now, model.listeningID == articleID else { return }
+            withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(ListenAnchor(block: now), anchor: UnitPoint(x: 0.5, y: 0.3)) }
+        }
+    }
+}
 
 /// Renders article HTML as calm text blocks.
-struct ArticleBody: View {
+struct ArticleBody: View, Equatable {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var t
     let blocks: [ContentBlock]
+    /// Stands for the blocks when SwiftUI asks whether the body changed: comparing the blocks
+    /// themselves means comparing every paragraph's text, on every update of the reader.
+    let key: Int
+
+    init(blocks: [ContentBlock], article: Int64) {
+        self.blocks = blocks
+        var h = Hasher()
+        h.combine(article)
+        h.combine(blocks.count)
+        for b in blocks.prefix(3) { h.combine(b.plainLength) }
+        for b in blocks.suffix(3) { h.combine(b.plainLength) }
+        key = h.finalize()
+    }
+
+    nonisolated static func == (a: ArticleBody, b: ArticleBody) -> Bool { a.key == b.key }
 
     var bodyFont: Font {
         let size = model.prefs.readerSize
@@ -30,15 +77,10 @@ struct ArticleBody: View {
         VStack(alignment: .leading, spacing: t.s(size * 0.9)) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
                 block(b)
-                    // Listen marks the paragraph it is reading with a quiet bar in the margin.
-                    .overlay(alignment: .leading) {
-                        if model.listeningBlock == b {
-                            Capsule().fill(t.p.accent.opacity(0.55)).frame(width: 3)
-                                .offset(x: -t.s(14)).transition(.opacity)
-                        }
-                    }
-                    .animation(.easeInOut(duration: 0.25), value: model.listeningBlock == b)
-                    .id(ListenAnchor(block: b))
+                    // Listen marks the paragraph it is reading with a quiet bar in the margin. The
+                    // mark watches Listen on its own, so the article's text isn't rebuilt each time.
+                    .overlay(alignment: .leading) { ListenMark(index: i) }
+                    .id(ListenAnchor(block: i))
                     .padding(.top, extraSpace(before: b, index: i))
             }
         }
@@ -410,7 +452,7 @@ struct ArticleView: View {
                     }
                     SummaryCard(article: article).padding(.top, Tok.Space.s4)
                     TextSourceNote(article: article).padding(.top, Tok.Space.s4)
-                    ArticleBody(blocks: bodyBlocks(b)).padding(.top, Tok.Space.s4)
+                    ArticleBody(blocks: bodyBlocks(b), article: article.id).equatable().padding(.top, Tok.Space.s4)
                     OriginalFooter(article: article, words: model.readyWords(for: article)).padding(.top, Tok.Space.s6)
                     Color.clear.frame(height: Tok.Space.s7)
                 }
@@ -421,10 +463,7 @@ struct ArticleView: View {
             }
             .modifier(StickyTitle(article: article, titleBottom: titleBottom))
             // Listen keeps the paragraph it reads in view, a third of the way down.
-            .onChange(of: model.listeningBlock) { _, now in
-                guard let now, model.listeningID == article.id else { return }
-                withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(ListenAnchor(block: now), anchor: UnitPoint(x: 0.5, y: 0.3)) }
-            }
+            .background { ListenFollower(proxy: proxy, articleID: article.id) }
         }
     }
 
@@ -709,7 +748,7 @@ struct ReaderView: View {
                         }
                     }
                     TextSourceNote(article: article).padding(.top, Tok.Space.s5)
-                    ArticleBody(blocks: b).padding(.top, Tok.Space.s4)
+                    ArticleBody(blocks: b, article: article.id).equatable().padding(.top, Tok.Space.s4)
                     OriginalFooter(article: article, words: model.readyWords(for: article)).padding(.top, Tok.Space.s7)
                     Color.clear.frame(height: Tok.Space.s7 * 2)
                 }

@@ -24,8 +24,8 @@ import ReaderCore
     }
     /// Told when speaking starts, pauses or ends, with the article being read (nil when stopped).
     var onChange: ((Int64?, Bool) -> Void)?
-    /// Told which block is being read (nil for the title, and when reading stops).
-    var onBlock: ((ContentBlock?) -> Void)?
+    /// Told which block is being read, by position (nil for the title, and when reading stops).
+    var onBlock: ((Int?) -> Void)?
     private(set) var articleID: Int64?
     /// The language of the article being read ("en"), for the quick voice menu.
     private(set) var language: String?

@@ -251,6 +251,7 @@ enum ScreenshotSupport {
         #if DEBUG || LENTO_DEV
         if PerfProbe.enabled { Task { await PerfProbe.run(model) } }
         if UserDefaults.standard.bool(forKey: "LentoStress") { Task { await PerfProbe.stress(model) } }
+        if UserDefaults.standard.bool(forKey: "LentoStressListen") { Task { await PerfProbe.stressListen(model) } }
         #endif
         if UserDefaults.standard.bool(forKey: "LentoShowLoading") {
             Task { try? await Task.sleep(for: .seconds(2)); model.feeds.forEach { model.activity($0.id).loading = true } }

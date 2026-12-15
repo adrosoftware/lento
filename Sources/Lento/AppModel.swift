@@ -392,7 +392,7 @@ final class AppModel {
     var listeningPaused = false
 
     /// The paragraph being read aloud, which the reader marks.
-    var listeningBlock: ContentBlock?
+    var listeningBlock: Int?
     @ObservationIgnored private var retuneTask: Task<Void, Never>?
 
     func toggleListen() {
