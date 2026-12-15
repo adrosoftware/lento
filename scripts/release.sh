@@ -62,12 +62,18 @@ APP="build/release/$APP_NAME.app"
 DIST="dist"
 mkdir -p "$DIST"
 DMG="$DIST/$APP_NAME-$VERSION.dmg"
-STAGE="$(mktemp -d)"
-cp -R "$APP" "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
+# Build in a writable image mounted at a private folder rather than with -srcfolder, which
+# mounts under /Volumes: macOS can refuse that without the Removable Volumes permission.
+WORK="$(mktemp -d)"
+SIZE_MB=$(( $(du -sm "$APP" | cut -f1) + 40 ))
+hdiutil create -size "${SIZE_MB}m" -fs HFS+ -volname "$APP_NAME" -layout NONE "$WORK/rw.dmg" >/dev/null
+hdiutil attach -nobrowse -noautoopen -mountpoint "$WORK/mnt" "$WORK/rw.dmg" >/dev/null
+ditto "$APP" "$WORK/mnt/$APP_NAME.app"
+ln -s /Applications "$WORK/mnt/Applications"
+hdiutil detach "$WORK/mnt" >/dev/null
 rm -f "$DMG"
-hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-rm -rf "$STAGE"
+hdiutil convert "$WORK/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
+rm -rf "$WORK"
 codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
 
 # --- notarize -----------------------------------------------------------------------
