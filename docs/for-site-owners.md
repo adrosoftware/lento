@@ -40,4 +40,4 @@ readers; that uses the same Safari-plus-Lento string.
 - **Don't block feed readers** behind a bot check on your feed address. If you must, let requests
   whose user agent starts with `Lento/` through.
 
-Questions or problems: [open an issue](https://github.com/adrorocker/lento/issues).
+Questions or problems: [open an issue](https://github.com/adrosoftware/lento/issues).

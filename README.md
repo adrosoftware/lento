@@ -39,7 +39,7 @@ if you connect a provider of your own.
 
 Lento needs **macOS 15 Sequoia or later**.
 
-Download the notarized DMG from the [latest release](https://github.com/adrorocker/lento/releases/latest),
+Download the notarized DMG from the [latest release](https://github.com/adrosoftware/lento/releases/latest),
 open it and drag Lento to Applications. A Mac App Store version is coming. More at
 [adro.rocks/lento](https://adro.rocks/lento).
 
