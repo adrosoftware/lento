@@ -24,3 +24,23 @@ import Testing
         #expect(String(a[r[1]].characters) == "café")
     }
 }
+
+@Suite struct FuzzyFindTests {
+    @Test func typosSwapsAndPrefixes() {
+        #expect(TextFind.count(of: "lighthose", in: "The lighthouse keeper", fuzzy: true) == 1)     // a letter missing
+        #expect(TextFind.count(of: "ligthhouse", in: "The lighthouse keeper", fuzzy: true) == 1)    // two letters swapped
+        #expect(TextFind.count(of: "lightho", in: "Lighthouses of Maine", fuzzy: true) == 1)        // the start of a word
+        #expect(TextFind.count(of: "montreal", in: "Coffee in Montréal.", fuzzy: true) == 1)        // accents
+        #expect(TextFind.count(of: "cat", in: "The car and the cot", fuzzy: true) == 0)              // short words: exact only
+        #expect(TextFind.count(of: "garden", in: "The warden walked", fuzzy: true) == 1)            // one typo, 6 letters
+        #expect(TextFind.count(of: "gardening", in: "The warden walked", fuzzy: true) == 0)
+    }
+
+    @Test func wordsInOrder() {
+        let text = "Russia and Ukraine begin the largest prisoner exchange."
+        let r = TextFind.ranges(of: "prisner exchang", in: text, fuzzy: true)
+        #expect(r.count == 1)
+        #expect(String(text[r[0]]) == "prisoner exchange")
+        #expect(TextFind.count(of: "exchange prisoner", in: text, fuzzy: true) == 0)
+    }
+}

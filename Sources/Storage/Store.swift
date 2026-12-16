@@ -216,6 +216,11 @@ public final class FeedStore: @unchecked Sendable {
                 """)
             db.userVersion = 18
         }
+        if db.userVersion < 19 {
+            // v19: the index's words, for finding ones close to a mistyped search.
+            try db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts_terms USING fts5vocab(articles_fts, 'row')")
+            db.userVersion = 19
+        }
     }
 
     // MARK: Mutes
@@ -1103,6 +1108,8 @@ public final class FeedStore: @unchecked Sendable {
     public struct SearchHit: Sendable, Identifiable {
         public var article: ArticleSummary
         public var snippet: String
+        /// Found through words close to the search (a typo), not the words themselves.
+        public var similar = false
         public var id: Int64 { article.id }
     }
 
@@ -1117,7 +1124,42 @@ public final class FeedStore: @unchecked Sendable {
             WHERE articles_fts MATCH ? AND a.muted = 0 AND f.removed_at IS NULL
             ORDER BY bm25(articles_fts, 10.0, 1.0, 4.0), a.published_at DESC LIMIT ?
             """
-        return ((try? db.query(sql, q, limit)) ?? []).map { SearchHit(article: summary($0), snippet: $0.string("snip") ?? "") }
+        var hits = ((try? db.query(sql, q, limit)) ?? []).map { SearchHit(article: summary($0), snippet: $0.string("snip") ?? "") }
+        // Few results: add articles with words close to the search's, shown as similar.
+        if hits.count < 5, let loose = similarQuery(raw) {
+            let seen = Set(hits.map(\.id))
+            let lq = titleOnly ? "title : (\(loose))" : loose
+            for r in (try? db.query(sql, lq, limit)) ?? [] {
+                var h = SearchHit(article: summary(r), snippet: r.string("snip") ?? "", similar: true)
+                if seen.contains(h.id) { continue }
+                h.similar = true
+                hits.append(h)
+                if hits.count >= limit { break }
+            }
+        }
+        return hits
+    }
+
+    /// The search with each longer word widened to the index's words a typo or two away
+    /// ("lighthose" also looks for "lighthouse"); nil when no word has a near neighbour.
+    func similarQuery(_ raw: String) -> String? {
+        let words = raw.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        var parts: [String] = [], widened = false
+        for (i, w) in words.enumerated() {
+            let q = TextFind.fold(w)
+            guard q.count >= 4, let first = q.first else { parts.append("\"\(w)\"*"); continue }
+            let k = TextFind.allowance(q.count)
+            let rows = (try? db.query("""
+                SELECT term FROM articles_fts_terms WHERE term >= ? AND term < ? AND length(term) BETWEEN ? AND ? ORDER BY cnt DESC LIMIT 4000
+                """, String(first), String(first) + "\u{10FFFF}", q.count - k, q.count + (i == words.count - 1 ? 30 : k))) ?? []
+            let near = rows.compactMap { $0.string("term") }
+                .filter { TextFind.close(q, Array($0), prefix: i == words.count - 1) }
+                .prefix(12)
+            if near.isEmpty { parts.append("\"\(w)\"*"); continue }
+            widened = true
+            parts.append("(" + near.map { "\"\($0)\"" }.joined(separator: " OR ") + ")")
+        }
+        return widened ? parts.joined(separator: " ") : nil
     }
 
     // MARK: Tags

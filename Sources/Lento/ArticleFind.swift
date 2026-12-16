@@ -17,6 +17,10 @@ final class ArticleFind {
     /// The match shown, counted from 0 through the article in reading order.
     var current = 0
     private(set) var total = 0
+    /// No exact match: the matches are words close to the search (typos, other endings).
+    private(set) var fuzzy = false
+    /// Bumped when a new search has counted its matches: the first one is scrolled into view.
+    private(set) var revealToken = 0
     /// Bumped to put the cursor in the find field.
     private(set) var focusToken = 0
     /// For the original page (Web view): whether the last search found anything.
@@ -61,11 +65,14 @@ final class ArticleFind {
         let keepPlace = counted?.article == article
         counted = (article, q, blocks.count)
         var places: [Int?] = [], bases: [String: Int] = [:]
+        var loose = false
         func add(_ key: String, _ text: String, _ place: Int?) {
             bases[key] = places.count
-            places += Array(repeating: place, count: TextFind.count(of: q, in: text))
+            places += Array(repeating: place, count: TextFind.count(of: q, in: text, fuzzy: loose))
         }
-        if !q.isEmpty {
+        // Exact matches when there are any; otherwise words close to the search.
+        for pass in [false, true] where !q.isEmpty && places.isEmpty {
+            loose = pass; bases = [:]
             add("t", title, nil)
             for (pos, b) in blocks {
                 switch b {
@@ -79,18 +86,21 @@ final class ArticleFind {
                 }
             }
         }
-        self.places = places; self.bases = bases; total = places.count
+        self.places = places; self.bases = bases; total = places.count; fuzzy = loose && total > 0
         if !keepPlace || current >= total { current = 0 }
+        if total > 0 { revealToken += 1 }
     }
 
     /// The text with its matches marked: a soft highlight, the current one stronger.
     func marked(_ text: AttributedString, key: String, soft: Color, strong: Color) -> AttributedString {
         let q = phrase
         guard !q.isEmpty, let base = bases[key] else { return text }
-        let found = TextFind.ranges(of: q, in: text)
+        let found = TextFind.ranges(of: q, in: text, fuzzy: fuzzy)
         guard !found.isEmpty else { return text }
         var out = text
-        for (i, r) in found.enumerated() { out[r].backgroundColor = base + i == current ? strong : soft }
+        // Close matches get a lighter mark than exact ones.
+        let light = fuzzy ? 0.6 : 1.0
+        for (i, r) in found.enumerated() { out[r].backgroundColor = (base + i == current ? strong : soft).opacity(light) }
         return out
     }
 
@@ -146,9 +156,9 @@ struct FindBar: View {
     var body: some View {
         HStack(spacing: Tok.Space.s2) {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(t.icon(Tok.Icon.small)).foregroundStyle(t.p.textFaint)
+                Image(systemName: "magnifyingglass").font(t.icon(13)).foregroundStyle(t.p.textFaint)
                 TextField("Find in article", text: $find.query)
-                    .textFieldStyle(.plain).font(t.font(Tok.Typo.body))
+                    .textFieldStyle(.plain).font(t.font(15))
                     .focused($focused)
                     .onSubmit { find.next() }
                     .onKeyPress(.return, phases: .down) { press in
@@ -161,7 +171,8 @@ struct FindBar: View {
                     Text(status).font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textFaint).monospacedDigit().fixedSize()
                 }
             }
-            .padding(.horizontal, Tok.Space.s2).padding(.vertical, 5)
+            .padding(.horizontal, t.s(10)).frame(height: t.s(32))
+            .frame(maxWidth: t.s(560))
             .background(t.p.soft, in: RoundedRectangle(cornerRadius: Tok.Radius.control))
             Button { find.previous() } label: { Image(systemName: "chevron.up") }
                 .buttonStyle(.plain).help("Previous (⇧⌘G)").disabled(find.phrase.isEmpty)
@@ -174,13 +185,25 @@ struct FindBar: View {
         .padding(.horizontal, Tok.Space.s4).padding(.vertical, Tok.Space.s2)
         .background(t.p.bg)
         .overlay(alignment: .bottom) { Rectangle().fill(t.p.border).frame(height: 1) }
-        .onAppear { focused = true }
-        .onChange(of: find.focusToken) { focused = true }
+        .task(id: find.focusToken) {
+            // ⌘F always puts the cursor in the field, the text selected, whatever had the keys
+            // (the list, the reader's text): tried again a moment later if the window kept them.
+            for delay in [0, 40, 120, 250] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                focused = true
+                try? await Task.sleep(for: .milliseconds(10))
+                if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor {
+                    editor.selectAll(nil)
+                    break
+                }
+            }
+        }
     }
 
     var status: String {
         if find.webView != nil { return find.webFound == false ? "Not found" : "" }
-        return find.total == 0 ? "Not found" : "\(find.current + 1) of \(find.total)"
+        if find.total == 0 { return "Not found" }
+        return "\(find.current + 1) of \(find.total)" + (find.fuzzy ? " similar" : "")
     }
 }
 
@@ -193,8 +216,13 @@ struct FindFollower: View {
 
     var body: some View {
         Color.clear
-            .onAppear { find.recount(article: article.id, title: article.title, blocks: blocks) }
-            .onChange(of: find.phrase) { find.recount(article: article.id, title: article.title, blocks: blocks); reveal() }
+            .onAppear {
+                find.recount(article: article.id, title: article.title, blocks: blocks)
+                if find.total > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { reveal() } }
+            }
+            .onChange(of: find.phrase) { find.recount(article: article.id, title: article.title, blocks: blocks) }
+            // After the marks are drawn, so the first match scrolls into view too.
+            .onChange(of: find.revealToken) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { reveal() } }
             .onChange(of: article.id) { find.recount(article: article.id, title: article.title, blocks: blocks) }
             .onChange(of: blocks.count) { find.recount(article: article.id, title: article.title, blocks: blocks) }
             .onChange(of: find.current) { reveal() }

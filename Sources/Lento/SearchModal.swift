@@ -30,7 +30,7 @@ struct SearchModal: View {
             HStack(spacing: Tok.Space.s3) {
                 Image(systemName: "magnifyingglass").font(t.icon(15)).foregroundStyle(t.p.textFaint)
                 TextField("Search all articles", text: Binding(get: { model.searchDraft }, set: { model.searchDraft = $0 }))
-                    .textFieldStyle(.plain).font(t.font(16)).foregroundStyle(t.p.text)
+                    .textFieldStyle(.plain).font(t.font(18)).foregroundStyle(t.p.text)
                     .focused($focused)
                     .onKeyPress(.downArrow) { index = min(index + 1, max(rowCount - 1, 0)); return .handled }
                     .onKeyPress(.upArrow) { index = max(index - 1, 0); return .handled }
@@ -44,7 +44,7 @@ struct SearchModal: View {
                     }.buttonStyle(.plain).help("Clear")
                 }
             }
-            .padding(.horizontal, t.s(18)).padding(.vertical, t.s(15))
+            .padding(.horizontal, t.s(20)).padding(.vertical, t.s(18))
             HStack(spacing: Tok.Space.s2) {
                 Segmented(options: [(false, "Anywhere"), (true, "In titles")], value: $titlesOnly)
                 Spacer()
@@ -70,7 +70,7 @@ struct SearchModal: View {
                 .padding(.horizontal, t.s(18)).padding(.vertical, t.s(10))
             }
         }
-        .frame(width: t.s(Tok.Size.palette))
+        .frame(width: t.s(Tok.Size.palette + 80))
         .background(t.p.bgElev, in: RoundedRectangle(cornerRadius: Tok.Radius.sheet))
         .clipShape(RoundedRectangle(cornerRadius: Tok.Radius.sheet))
         .elevation(.sheet, t)
@@ -124,6 +124,12 @@ struct SearchModal: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(results.enumerated()), id: \.element.id) { i, hit in
+                        // Matches found through close words (a typo) come after, under their own label.
+                        if hit.similar, i == 0 || !results[i - 1].similar {
+                            SectionLabel(i == 0 ? "No exact matches · similar words" : "Similar")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, t.s(10)).padding(.top, t.s(i == 0 ? 2 : 10)).padding(.bottom, t.s(4))
+                        }
                         SearchResultRow(article: hit.article, snippet: hit.snippet, feed: model.feed(hit.article.feedID), terms: terms, on: i == index)
                             .contentShape(Rectangle())
                             .onTapGesture { index = i; choose(i) }

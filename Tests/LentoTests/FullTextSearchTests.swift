@@ -80,3 +80,13 @@ import Testing
         #expect(ms < 500)
     }
 }
+
+extension FullTextSearchTests {
+    @Test func typosFindSimilarArticles() throws {
+        let (s, _) = try library()
+        let hits = s.searchArticles("lighthose")
+        #expect(hits.count == 2)
+        #expect(hits.filter(\.similar).count == 2)
+        #expect(s.searchArticles("lighthouse").filter(\.similar).isEmpty)
+    }
+}
