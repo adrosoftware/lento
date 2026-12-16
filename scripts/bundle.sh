@@ -48,7 +48,15 @@ if [[ "$CONFIG" != "appstore" && -d "$BIN_DIR/Sparkle.framework" ]]; then
   ditto "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 fi
 # SwiftPM resource bundles of dependencies, if any.
-for b in "$BIN_DIR"/*.bundle; do [[ -e "$b" ]] && cp -R "$b" "$APP/Contents/Resources/"; done
+# SwiftPM resource bundles (GRDB's privacy manifest, ...), not the tests' fixtures. They hold no
+# code, so drop the CFBundleExecutable SwiftPM writes: App Store Connect rejects a bundle whose
+# executable is missing.
+for b in "$BIN_DIR"/*.bundle; do
+  [[ -e "$b" ]] || continue
+  [[ "$(basename "$b")" == *Tests.bundle ]] && continue
+  cp -R "$b" "$APP/Contents/Resources/"
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleExecutable" "$APP/Contents/Resources/$(basename "$b")/Contents/Info.plist" 2>/dev/null || true
+done
 
 sed -e "s/__APP_NAME__/$APP_NAME/g" -e "s/__BUNDLE_ID__/$BUNDLE_ID/g" \
     -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$BUILD/g" -e "s/__MIN_MACOS__/$MIN_MACOS/g" \
