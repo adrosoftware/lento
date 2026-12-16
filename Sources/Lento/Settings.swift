@@ -61,6 +61,8 @@ struct Prefs: Codable, Equatable {
     var aiSummaries = true
     var aiLimit = AIUsageLimit()
     var aiSummaryConsent = false
+    /// Hosted AI providers the reader agreed to send articles to (AIProviderKind raw values).
+    var aiProviderConsent: [String] = []
     /// Feature switch: offer Priority in the sort menu (only when AI is set up).
     var aiPriority = true
     /// The list is sorted by Priority (chosen in the sort menu).
@@ -125,6 +127,9 @@ struct Prefs: Codable, Equatable {
         aiSummaries = (try? c.decode(Bool.self, forKey: .aiSummaries)) ?? d.aiSummaries
         aiLimit = (try? c.decode(AIUsageLimit.self, forKey: .aiLimit)) ?? d.aiLimit
         aiSummaryConsent = (try? c.decode(Bool.self, forKey: .aiSummaryConsent)) ?? d.aiSummaryConsent
+        // A provider set up before this consent existed counts as agreed to.
+        aiProviderConsent = (try? c.decode([String].self, forKey: .aiProviderConsent))
+            ?? aiConfig.map { $0.kind.hosted ? [$0.kind.rawValue] : [] } ?? []
         aiPriority = (try? c.decode(Bool.self, forKey: .aiPriority)) ?? d.aiPriority
         sortPriority = (try? c.decode(Bool.self, forKey: .sortPriority)) ?? d.sortPriority
         aiPriorityConsent = (try? c.decode(Bool.self, forKey: .aiPriorityConsent)) ?? d.aiPriorityConsent

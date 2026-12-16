@@ -2133,7 +2133,7 @@ extension AppModel {
     func loadDemoFeeds() async {
         // -LentoDemoFeeds url,url overrides the demo set (debugging how particular feeds render).
         let custom = UserDefaults.standard.string(forKey: "LentoDemoFeeds")?.split(separator: ",").map(String.init)
-        let picks: [String] = custom ?? [
+        let picks: [String] = custom.map { $0.map { String($0.split(separator: "=", maxSplits: 1).last!) } } ?? [
             "https://adro.rocks/feed.xml", "https://ravenshelf.com/@adro/feed",
             "https://daringfireball.net/feeds/main", "https://www.macstories.net/feed/", "https://sixcolors.com/feed/",
             "https://simonwillison.net/atom/everything/", "https://feeds.arstechnica.com/arstechnica/index",
@@ -2141,6 +2141,22 @@ extension AppModel {
             "https://www.themarginalian.org/feed/",
         ]
         await subscribeStarter(Set(picks))
+        // Custom demo feeds outside the starter catalog: "Collection=url" puts one in a collection.
+        if let custom {
+            let known = Set(StarterFeeds.topics.flatMap { $0.feeds.map(\.url) })
+            for entry in custom {
+                let parts = entry.split(separator: "=", maxSplits: 1).map(String.init)
+                let url = parts.last!, name = parts.count == 2 ? parts[0] : nil
+                guard !known.contains(url), let d = try? await fetcher.discover(url) else { continue }
+                var cid: Int64? = nil
+                if let name {
+                    cid = collections.first(where: { $0.name == name && !$0.isSystem })?.id
+                        ?? (try? store.createCollection(name: name, icon: "folder", parentID: nil))
+                    reloadSidebar()
+                }
+                _ = subscribe(d, collectionID: cid, quiet: true)
+            }
+        }
         if let df = feeds.first(where: { $0.url.contains("daringfireball") }) { try? store.setTags(forFeed: df.id, names: ["apple"]) }
         if let sm = feeds.first(where: { $0.url.contains("smashing") }) { try? store.setTags(forFeed: sm.id, names: ["design"]) }
         if let q = feeds.first(where: { $0.url.contains("quanta") }) { try? store.setTags(forFeed: q.id, names: ["longread"]) }

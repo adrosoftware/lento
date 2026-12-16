@@ -313,6 +313,27 @@ struct AISettings: View {
     @State var testOK = false
     /// The local Ollama server, checked when the AI settings open.
     @State var ollama: Ollama.Status?
+    /// A hosted provider waiting for the reader's consent before it's chosen.
+    @State var consentFor: AIProviderKind?
+
+    /// The provider menu: a hosted provider asks for consent first.
+    var providerSelection: Binding<AIProviderKind?> {
+        Binding(get: { model.prefs.aiConfig?.kind }, set: { (kind: AIProviderKind?) in
+            if let kind, kind.hosted, !model.prefs.aiProviderConsent.contains(kind.rawValue) {
+                consentFor = kind
+            } else {
+                choose(kind)
+            }
+        })
+    }
+
+    func choose(_ kind: AIProviderKind?) {
+        model.prefs.aiConfig = kind.map { AIConfig(kind: $0) }
+        key = kind.flatMap { AIKeychain.load($0) } ?? ""
+        model.refreshAIReady()
+        testResult = nil
+        if kind == .ollama { Task { await detectOllama() } }
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -324,13 +345,7 @@ struct AISettings: View {
             SettingsGroup(title: "Provider") {
                 SettingsRow(label: "Provider", hint: config == nil && AppleAI.status == .ready
                             ? "Suggested: Apple Intelligence runs on this Mac. No key, no cost, nothing leaves your Mac." : nil) {
-                    Picker("", selection: Binding(get: { config?.kind }, set: { kind in
-                        model.prefs.aiConfig = kind.map { AIConfig(kind: $0) }
-                        key = kind.flatMap { AIKeychain.load($0) } ?? ""
-                        model.refreshAIReady()
-                        testResult = nil
-                        if kind == .ollama { Task { await detectOllama() } }
-                    })) {
+                    Picker("", selection: providerSelection) {
                         Text("None").tag(AIProviderKind?.none)
                         ForEach(AIProviderKind.offered) { Text($0.label).tag(AIProviderKind?.some($0)) }
                     }.labelsHidden().frame(width: 220)
@@ -433,6 +448,24 @@ struct AISettings: View {
             if let k = config?.kind { key = AIKeychain.load(k) ?? "" }
             if config?.kind == .ollama { Task { await detectOllama() } }
         }
+        .alert(consentFor.map { "Send articles to \($0.label)?" } ?? "",
+               isPresented: Binding(get: { consentFor != nil }, set: { if !$0 { consentFor = nil } }),
+               presenting: consentFor) { kind in
+            Button("Agree and Use \(kind.label)") {
+                model.prefs.aiProviderConsent.append(kind.rawValue)
+                choose(kind)
+                consentFor = nil
+            }
+            Button("Cancel", role: .cancel) { consentFor = nil }
+        } message: { kind in
+            Text(Self.consentText(kind))
+        }
+    }
+
+    /// App Review 5.1.2(i): what is sent, to whom, before a hosted provider is chosen.
+    static func consentText(_ kind: AIProviderKind) -> String {
+        let who = kind.recipient
+        return "When you use an AI feature, Lento sends parts of your articles straight from this Mac to \(who): the title and text of an article for key points; titles and feed names for Priority sort; titles and opening paragraphs for Today so far. Nothing is sent until you use a feature, and nothing goes to the developer of Lento. What the provider does with it is set by its own terms and privacy policy, under your account and key."
     }
 
     /// Ollama's installed models in a menu, or what to do when there are none.

@@ -277,6 +277,20 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable, Identifiabl
     }
 
     public var needsKey: Bool { self != .ollama && self != .apple }
+    /// Runs on someone else's computer, so choosing it needs the reader's consent first
+    /// (Apple Intelligence and Ollama run on this Mac).
+    public var hosted: Bool { self != .ollama && self != .apple }
+    /// Who receives what is sent, in the consent text.
+    public var recipient: String {
+        switch self {
+        case .anthropic: "Anthropic"
+        case .openai: "OpenAI"
+        case .google: "Google"
+        case .openrouter: "OpenRouter, which passes it to the model's provider"
+        case .custom: "the server at the address you enter"
+        case .apple, .ollama: "this Mac"
+        }
+    }
     public var editableBaseURL: Bool { self == .custom || self == .ollama }
 }
 

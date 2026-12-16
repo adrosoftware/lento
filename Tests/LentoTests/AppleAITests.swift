@@ -142,3 +142,14 @@ import Testing
     }
 }
 #endif
+
+@Suite struct ProviderConsentTests {
+    @Test func onlyProvidersOffThisMacNeedConsent() {
+        #expect(!AIProviderKind.apple.hosted)
+        #expect(!AIProviderKind.ollama.hosted)
+        for kind in [AIProviderKind.anthropic, .openai, .google, .openrouter, .custom] {
+            #expect(kind.hosted)
+            #expect(kind.recipient != "this Mac")
+        }
+    }
+}
