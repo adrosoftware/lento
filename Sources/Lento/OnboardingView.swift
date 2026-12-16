@@ -5,6 +5,7 @@
 import SwiftUI
 import ReaderCore
 import Storage
+import AI
 
 /// First launch: four calm, skippable screens. Re-open from Help › Welcome or the palette.
 /// Nothing AI is ever preselected; there is no telemetry to opt into.
@@ -393,6 +394,18 @@ struct ExtrasStep: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var t
 
+    var aiHint: String {
+        if let c = model.prefs.aiConfig {
+            return c.kind == .apple ? "Apple Intelligence runs on this Mac: no key, no cost, nothing leaves your Mac. Change it any time in Settings › AI."
+                                    : "Set up in Settings › AI. Nothing is sent until you ask."
+        }
+        let base = "Optional: key points, Priority sort and Today so far, from a provider you choose: Anthropic, OpenAI, Google, OpenRouter, or a local model. \(AppPaths.appName) ships no AI and no keys; nothing is sent until you ask."
+        return AppleAI.status == .ready ? base + " Apple Intelligence runs on this Mac, free and private." : base
+    }
+
+    /// Settings opens over onboarding, at AI; closing it comes back here.
+    func openAISettings() { model.settingsCategory = .ai; model.settingsOpen = true }
+
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 0) {
@@ -401,9 +414,21 @@ struct ExtrasStep: View {
                 SettingsRow(label: "Open at login", hint: "Start \(AppPaths.appName) when you log in, so feeds are fresh when you look.") {
                     Toggle("", isOn: $model.prefs.launchAtLogin).toggleStyle(.ps).labelsHidden()
                 }
-                SettingsRow(label: "Connect your own AI", hint: "Optional summaries from a provider you choose: Anthropic, OpenAI, Google, OpenRouter, or a local model. \(AppPaths.appName) ships no AI and no keys; nothing is sent until you ask.") {
-                    PillButton(title: model.prefs.aiConfig == nil ? "Set Up…" : "Connected", quiet: true) {
-                        model.settingsCategory = .ai; model.settingsOpen = true
+                SettingsRow(label: "Connect your own AI", hint: aiHint) {
+                    HStack(spacing: Tok.Space.s2) {
+                        if let c = model.prefs.aiConfig {
+                            Text(c.kind.label).font(t.font(Tok.Typo.small)).foregroundStyle(t.p.textMuted)
+                            PillButton(title: "Change…", quiet: true) { openAISettings() }
+                        } else {
+                            // Apple Intelligence on this Mac: one click, no key.
+                            if AppleAI.status == .ready {
+                                PillButton(title: "Use Apple Intelligence") {
+                                    model.prefs.aiConfig = AIConfig(kind: .apple)
+                                    model.refreshAIReady()
+                                }
+                            }
+                            PillButton(title: AppleAI.status == .ready ? "Other…" : "Set Up…", quiet: true) { openAISettings() }
+                        }
                     }
                 }
             }

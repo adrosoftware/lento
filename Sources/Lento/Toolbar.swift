@@ -305,7 +305,7 @@ struct ListenMenu: View {
             }
             Divider()
             if !Voices.hasPremium(lang) { Button("Get Premium Voices…") { Voices.openVoiceSettings() } }
-            Button("Listen Settings…") { model.settingsOpen = true }
+            Button("Listen Settings…") { model.settingsCategory = .reading; model.settingsOpen = true }
         } label: {
             ToolGlyph(symbol: "waveform")
                 .frame(width: t.s(Tok.Size.smallButton), height: t.s(Tok.Size.smallButton))

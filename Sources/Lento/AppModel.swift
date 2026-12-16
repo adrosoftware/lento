@@ -237,6 +237,10 @@ final class AppModel {
         if UserDefaults.standard.bool(forKey: "LentoOpenBrief") {
             Task { try? await Task.sleep(for: .seconds(1.2)); self.selection = .brief }
         }
+        if UserDefaults.standard.bool(forKey: "LentoOnboardingAI") {
+            // Screenshots: onboarding's "Set Up…" for AI.
+            Task { try? await Task.sleep(for: .seconds(2)); self.settingsCategory = .ai; self.settingsOpen = true }
+        }
         if let q = UserDefaults.standard.string(forKey: "LentoFind") {
             // Screenshots: find in the open article, optionally on to a later match.
             Task {

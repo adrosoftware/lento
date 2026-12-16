@@ -90,12 +90,13 @@ struct RootView: View {
                 ChangeAddressSheet(feedID: id).transition(.opacity)
             }
 
-            if model.settingsOpen {
-                SettingsModal().transition(.opacity)
-            }
-
             if model.onboardingOpen {
                 OnboardingView().transition(.opacity)
+            }
+
+            // Above onboarding, which opens it at AI ("Set Up…").
+            if model.settingsOpen {
+                SettingsModal().transition(.opacity)
             }
 
             if let id = model.feedSettingsFor {
